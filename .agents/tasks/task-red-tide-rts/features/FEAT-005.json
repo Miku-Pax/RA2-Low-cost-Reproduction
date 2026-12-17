@@ -1,0 +1,23 @@
+{
+  "id": "FEAT-005",
+  "type": "feat",
+  "description": "Computer opponent (skirmish AI) per .tasks/09-ai-opponent.md with Easy/Normal/Hard tiers. Emits only Commands; respects fog and affordability (Hard may use a documented economy bonus only). Depends on FEAT-001..004.",
+  "status": "pending",
+  "steps": [
+    "Implement src/game/ai/{index,economy,build-order,military,scout}.ts conforming to AiController.",
+    "Economy management (harvesters, refineries, power before brownout, expansion); faction build orders; threat map, defense, attack waves, retreat; scouting.",
+    "Difficulty tiers differ measurably; document Hard's economy handicap value.",
+    "Add a headless scripted skirmish integration test asserting AI milestones (deploy MCV, build power+refinery+production, produce units, launch an attack) within a sim-time bound."
+  ],
+  "acceptance_criteria": [
+    "Headless skirmish: AI reaches all milestones within the bound; never issues illegal commands.",
+    "Difficulty tiers measurably differ (army size / first-attack time).",
+    "npm run build and npm test pass clean."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

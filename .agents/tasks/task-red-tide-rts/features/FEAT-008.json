@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-008",
+  "type": "feat",
+  "description": "Campaign (3 Allied + 3 Soviet missions) per .tasks/14-campaign-missions.md with an original story, a trigger system, objectives, reinforcements, briefings, and progression persistence. Also the full UX optimization set per .tasks/15-ux-optimizations.md (items not already delivered in FEAT-003/004). Depends on FEAT-007.",
+  "status": "pending",
+  "steps": [
+    "Implement src/game/campaign/{triggers,mission}.ts (event-bus-driven trigger/condition/action system).",
+    "Author src/game/campaign/allies/{m1,m2,m3}.ts and soviets/{m1,m2,m3}.ts with escalating objectives and original lore/names.",
+    "Implement src/game/ui/briefing.ts (briefing, objective tracker, success/fail) and campaign progression via localStorage.",
+    "Complete all 10 UX optimizations in .tasks/15-ux-optimizations.md; add assets/UX_CHECKLIST.md documenting verification of each.",
+    "Add tests: each mission's win and lose paths via headless scripted runs; UX logic tests where testable."
+  ],
+  "acceptance_criteria": [
+    "All 6 missions load, show briefings, can be won and lost; triggers fire once; progression persists and unlocks next mission.",
+    "All 10 UX optimizations present and documented in assets/UX_CHECKLIST.md.",
+    "npm run build and npm test pass clean."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

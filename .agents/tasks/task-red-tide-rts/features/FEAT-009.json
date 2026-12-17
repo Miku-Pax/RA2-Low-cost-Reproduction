@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-009",
+  "type": "feat",
+  "description": "Integration, balance pass, and final QA per .tasks/16-integration-qa.md. Wire all systems into the main.ts screen router, finalize the sim tick order, performance pass, balance tuning, save/load mid-match, and a headless AI-vs-AI end-to-end test. Produce assets/QA_REPORT.md. Depends on all prior features.",
+  "status": "pending",
+  "steps": [
+    "Finalize src/main.ts router (Menu -> Skirmish/Campaign -> Match -> Results, pause, quit-to-menu); remove the placeholder skeleton render.",
+    "Document and enforce the single-tick system order; add a headless AI-vs-AI integration test that reaches a decisive result within a sim-time bound without throwing.",
+    "Performance pass (viewport culling, effect caps); balance pass on data tables; verify save/load resumes identically.",
+    "Complete the QA checklist and record it in assets/QA_REPORT.md; ensure assets/CREDITS.md is complete.",
+    "Confirm no console errors during a full match."
+  ],
+  "acceptance_criteria": [
+    "Headless AI-vs-AI skirmish reaches a decisive result within the bound without throwing.",
+    "QA checklist completed in assets/QA_REPORT.md; zero EA-copyrighted assets.",
+    "npm run build and npm test pass clean."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Content data tables per .tasks/02-content-design.md: the data schema (UnitDef/BuildingDef/WeaponDef + damage multiplier table), and full unit/building/faction definitions for Allies and Soviets with original names and a reachable tech tree. Target ~8-10 units + ~8-10 buildings per faction for v1.",
+  "status": "completed",
+  "steps": [
+    "Create src/game/data/schema.ts with the FROZEN types and damageMultiplier[DamageKind][ArmorKind] table from .tasks/10-interface-contracts.md.",
+    "Author src/game/data/units.ts, buildings.ts, factions.ts, index.ts with original (non-trademarked) names following the content menu in .tasks/02-content-design.md.",
+    "Implement validateData(): every prereq/sprite/weapon key resolves; tech tree reachable from Construction Yard to superweapon.",
+    "Add balance first-pass values per the guidance (economy, counters, power).",
+    "Add tests: data validation, tech-tree reachability, no orphan defs, and a denylist check for trademarked names."
+  ],
+  "acceptance_criteria": [
+    "validateData() passes; every faction has a complete buildable tree to a superweapon.",
+    "No trademarked/EA names present.",
+    "npm run build and npm test pass clean."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": "Created src/game/data/{schema,units,buildings,factions,index}.ts plus index.test.ts. Schema re-exports ArmorKind from src/engine/ecs (single source of truth) to avoid a duplicate type that would diverge from the health component. damageMultiplier table and resolveDamage() helper live in schema.ts. Content: 10 Allies + 11 Soviets unit defs plus a shared neutral base-crawler (MCV); building spine is 14 shared neutral + 4 faction-specific each. Both factions exceed the >=8 units/buildings v1 target; the large shared neutral spine is intentional (both factions reuse yard/power/refinery/barracks/factory/radar/tech-lab/naval-yard/airfield/walls/silo/service-depot/advanced-power), and only faction-specific art (defenses + superweapons) is 4 per side. validateData() checks id/key match, unique non-empty sprite keys, prereq resolution, weapon validity, full damage table, per-faction reachability from Construction Yard (yard, prereq []) to a category:'super' superweapon via a fixpoint over prereqs, and no orphan units/buildings. Sprite keys follow unit/<faction>/<id> and building/<faction>/<id> for the later art pipeline. All names original; a denylist test rejects EA/Red Alert trademarks in ids/names. Allies superweapon: Rift Gate; Soviets: Atlas Missile Silo + Aegis Field. npm run build and npm test both green (102 tests, 15 new). NOTE: workspace is NOT a git repository (no .git found), so no commit was made; version control is left to the orchestrator."
+}

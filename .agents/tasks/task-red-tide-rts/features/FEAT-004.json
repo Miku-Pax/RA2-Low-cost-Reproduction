@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-004",
+  "type": "feat",
+  "description": "Rendering + input: camera/sprites/world-render/minimap/HUD per .tasks/08-render-camera-hud.md, and input/selection/control-groups/command-mapping per .tasks/07-input-selection.md. Depends on FEAT-001 and FEAT-003. May use placeholder colored sprites until art (FEAT-006) lands.",
+  "status": "pending",
+  "steps": [
+    "Implement .tasks/08-render-camera-hud.md: src/engine/render/{camera,sprites,world,minimap}.ts and src/game/ui/hud.ts (DOM overlay sidebar + minimap host). Render reads world only; 8-facing sprite selection; y-sorted entities; fog overlay; selection/health bars.",
+    "Implement .tasks/07-input-selection.md: src/engine/input/{pointer,selection,controlgroups}.ts and src/game/ui/commands.ts mapping gestures to Command. Box select, Ctrl+1..9 groups, context right-click, shift waypoints, rally points.",
+    "Provide a placeholder sprite provider so dev shows terrain/units/buildings until FEAT-006 replaces it.",
+    "Add tests: camera and minimap math, selection math, command mapping (pure functions / stubbed DOM)."
+  ],
+  "acceptance_criteria": [
+    "Camera and minimap screen<->world math round-trips and clamps (tested).",
+    "Box select picks exactly owned selectable units; control groups round-trip and prune dead; right-click context commands correct; shift queues waypoints.",
+    "npm run dev shows terrain, moving units, buildings, selection, health bars, working minimap, sidebar.",
+    "npm run build and npm test pass clean."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

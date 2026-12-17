@@ -1,0 +1,23 @@
+{
+  "id": "FEAT-007",
+  "type": "feat",
+  "description": "Skirmish mode, maps, and win/lose per .tasks/13-skirmish-and-maps.md: main menu -> setup (faction/difficulty/map/credits) -> match -> victory/defeat -> menu, plus >=4 balanced maps including one with naval water lanes. Depends on FEAT-001..006.",
+  "status": "pending",
+  "steps": [
+    "Implement src/game/modes/{skirmish,victory}.ts: match bootstrap, start locations (MCV + starter units), attach AI, victory conditions.",
+    "Implement src/game/ui/menu.ts: main menu + skirmish setup + results, wired into the src/main.ts screen router.",
+    "Author >=4 skirmish maps under src/game/data/maps/ with symmetric starts, reachable ore, choke points, and at least one naval map.",
+    "Add tests: victory logic and map validation (connectivity + ore reachability per start)."
+  ],
+  "acceptance_criteria": [
+    "A configured skirmish starts from the menu and reaches a win/lose screen by destroying/losing all structures.",
+    "Maps load, every start can path to center and reach ore; at least one naval map.",
+    "npm run build and npm test pass clean; manual full match vs AI works in dev."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

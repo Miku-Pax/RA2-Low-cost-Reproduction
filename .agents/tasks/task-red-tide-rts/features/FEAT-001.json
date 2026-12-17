@@ -1,0 +1,26 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Engine foundation: implement the deterministic simulation backbone per .tasks/01-engine-core.md, the tilemap/terrain/fog per .tasks/03-map-and-fog.md, and pathfinding per .tasks/04-pathfinding.md. These establish the frozen interfaces every later feature depends on. The scaffold (Vite+TS+Canvas, fixed-step loop, src/engine/types.ts) already builds and tests green; do not break it.",
+  "status": "completed",
+  "steps": [
+    "Confirm baseline: run `npm install` (already done), `npm run build`, `npm test`; all must be green before changes.",
+    "Implement .tasks/01-engine-core.md: src/engine/math/{vec,rng,grid}.ts, src/engine/ecs/index.ts, src/game/sim/{world,commands,eventbus,save}.ts. Conform exactly to Ecs/World/Command/SaveGame in .tasks/10-interface-contracts.md. Seeded RNG; no Math.random/Date.now in engine/sim.",
+    "Implement .tasks/03-map-and-fog.md: src/engine/map/{tilemap,terrain,fog,format}.ts conforming to GameMap/Fog contracts; include a sample map JSON under src/game/data/maps/.",
+    "Implement .tasks/04-pathfinding.md: src/engine/pathfinding/{astar,flowfield,avoidance,index}.ts conforming to Pathfinder/FlowField. Deterministic, no RNG tie-breaks.",
+    "Add unit tests alongside each module as specified in the task files."
+  ],
+  "acceptance_criteria": [
+    "Rng with same seed is reproducible; Ecs query/destroy semantics tested; World round-trips through save/load deep-equal.",
+    "GameMap passability/harvest/conversions and Fog visible/explored semantics tested.",
+    "A* finds paths, returns null when blocked, no corner-cutting; flow field and avoidance unit-tested.",
+    "No Math.random/Date.now in src/engine or src/game/sim (grep test).",
+    "npm run build and npm test pass clean."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": "Implemented engine foundation across math (vec/rng/grid), ecs, sim (world/commands/eventbus/save), map (tilemap/terrain/fog/format + sample map), and pathfinding (astar/flowfield/avoidance/index). All conform to the frozen interfaces in 10-interface-contracts.md and src/engine/types.ts. 87 tests pass; npm run build and npm test both green. Notes for later features: (1) No git repository exists in the workspace (git status returns 'not a git repository') - nothing was committed; the orchestrator/caller must init or wire git before pushing. (2) Rng uses mulberry32 and persists its 32-bit state via getState/setState so saves are replay-friendly. (3) ECS defined the frozen Components map including ArmorKind/HarvState/ProductionItem (minimal supporting types) in src/engine/ecs/index.ts; extend additively. (4) GameMap lives in src/engine/map/tilemap.ts (re-exported from src/engine/map/index.ts); save.ts does NOT serialize terrain (static per map file) - deserialize() requires the caller to pass a fresh TileMap built from the same map file, then restores resource deltas. (5) World.step() currently only advances tick + ore regrowth; game systems layer on in later features. (6) Determinism guard test at src/engine/determinism.test.ts greps engine+sim source for Math.random/Date.now (uses node:fs globSync, needs Node 22+). (7) A* forbids corner-cutting (both orthogonal flanks must be open for a diagonal); flow field uses Dijkstra with octile costs; both deterministic with no RNG tie-breaks. (8) Sample map at src/game/data/maps/duel-crossing.json (16x12)."
+}

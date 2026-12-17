@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-003",
+  "type": "feat",
+  "description": "Core simulation: economy/harvesting/production/movement per .tasks/05-economy-production.md and combat/projectiles/damage/death per .tasks/06-combat-damage.md. Depends on FEAT-001 (engine) and FEAT-002 (data).",
+  "status": "completed",
+  "steps": [
+    "Implement .tasks/05-economy-production.md: src/game/sim/{economy,harvester,production,movement}.ts. Include harvester self-defense/auto-evade and non-destructive build queue (UX items 1 and 2).",
+    "Implement .tasks/06-combat-damage.md: src/game/sim/{combat,projectiles,damage,death}.ts using the damage-multiplier model and auto-acquire/attack-move.",
+    "Wire these into the sim tick order (commands -> production -> movement -> combat -> projectiles -> economy -> death) exposed from world.",
+    "Add the unit tests specified in both task files."
+  ],
+  "acceptance_criteria": [
+    "Harvester full cycle increases credits; power deficit causes brownout; queue persists progress, holds on low funds, refunds on cancel; illegal placement rejected.",
+    "Damage respects multiplier table; auto-acquire/splash/attack-move work; death removes entity and fires entityDied once.",
+    "Group move settles to distinct tiles without permanent overlap.",
+    "npm run build and npm test pass clean."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": "Added src/game/sim/{economy,harvester,production,movement,combat,projectiles,damage,death,step}.ts plus testutil.ts and 7 test files; all exported from sim/index.ts. Deterministic tick order lives in step.ts (Sim.step): commands -> production -> movement -> combat -> projectiles -> economy(harvesters+power) -> death, then map.tickRegrowth + tick++. Key design decisions for later features: (1) Movement is a separate phase from harvester/combat; harvester.ts and combat.ts only SET paths/targets and rely on stepMovement/stepProjectiles to execute, so any standalone test of those systems must also drive movement (see harvester.test.ts tick() helper). (2) Projectiles are stored off-ECS in a per-world WeakMap list (projectiles(world)), not as entities. (3) Pending deaths are tracked in a per-world WeakMap by damage.ts and drained once by death.ts, so an entity lethally hit by multiple sources in one tick dies exactly once; entityDied fires before ECS removal so listeners can still read components. (4) Economy storage cap limits income (addCredits/depositOre) but NOT refunds/grants (grantCredits) - cap=max(capacity, current credits) so starting funds above cap are never clawed back. (5) Production charges credits incrementally (cost*advanceMs/buildTime) and HOLDS (no progress, no charge) on insufficient funds; cancel refund = cost*spentMs/buildTime via chargedFor(). (6) Combat/movement/harvester stance+attackMove+move-goal state also live in per-world WeakMaps (not ECS), so they do not serialize with save/load yet - revisit if save must capture in-flight orders. (7) placeBuilding validates footprint-on-buildable-terrain + no-overlap + within BUILD_RADIUS_TILES(12) of an owned yard. Verified: npm run build and npm test green (149 tests, 47 new)."
+}

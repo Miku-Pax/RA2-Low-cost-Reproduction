@@ -1,0 +1,17 @@
+{
+  "task_id": "task-red-tide-rts",
+  "task_description": "Build a browser-based 2D RTS (Red Tide) inspired by the classic Red Alert feel: two factions (Allies vs Soviets), skirmish vs AI, and 3 campaign missions per faction. TypeScript + Vite + Canvas 2D. All assets original or CC0; no EA copyrighted content.",
+  "status": "in_progress",
+  "feature_order": [
+    "FEAT-001",
+    "FEAT-002",
+    "FEAT-003",
+    "FEAT-004",
+    "FEAT-005",
+    "FEAT-006",
+    "FEAT-007",
+    "FEAT-008",
+    "FEAT-009"
+  ],
+  "blocked_reason": null
+}

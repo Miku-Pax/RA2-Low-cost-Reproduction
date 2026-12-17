@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-006",
+  "type": "feat",
+  "description": "Original art pipeline per .tasks/11-art-pipeline.md and audio per .tasks/12-audio.md. Procedurally generate 100% original sprite atlases (terrain, buildings, 8-facing units, effects, UI) and synthesize/author original or CC0 audio wired to the event bus. Replaces placeholder sprites from FEAT-004. Depends on FEAT-002 (sprite keys) and FEAT-004 (consumption).",
+  "status": "pending",
+  "steps": [
+    "Implement src/tools/genart/{terrain,buildings,units,effects,ui}.ts producing deterministic atlases to src/assets/atlases/*.png + JSON frame maps; add `npm run genart`.",
+    "Write assets/STYLE_GUIDE.md (24px tiles, 8 facings, faction palettes) and assets/CREDITS.md (all original).",
+    "Implement audio: src/engine/audio/{mixer,sfx}.ts and src/game/audio/bindings.ts; synthesize original SFX via WebAudio; optional src/tools/gensfx/. Music original or CC0 recorded in CREDITS.",
+    "Add tests: every data sprite key resolves to an atlas frame; atlas generation deterministic; audio event->play mapping via mock mixer."
+  ],
+  "acceptance_criteria": [
+    "Every sprite key in src/game/data resolves to a generated atlas frame (tested).",
+    "Atlas generation deterministic; assets/CREDITS.md accurate; zero EA-derived assets.",
+    "Audio event bindings play correct cues (tested via mock); mixer volume/mute works; audio resumes on user gesture.",
+    "npm run build and npm test pass clean; dev shows real sprites and plays sounds."
+  ],
+  "verification": [
+    "npm run build",
+    "npm test"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}
