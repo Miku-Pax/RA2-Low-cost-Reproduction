@@ -105,6 +105,17 @@ export class SkirmishMatch {
     return human ? human.id : -1;
   }
 
+  /** Camera focus at match start: the local player's deployed yard. */
+  cameraFocus(): { x: number; y: number } {
+    const local = this.localPlayerId >= 0 ? this.localPlayerId : 0;
+    const start = this.starts.find((s) => s.playerId === local) ?? this.starts[0];
+    if (start) {
+      const yardTf = this.world.ecs.get(start.yard, "transform");
+      if (yardTf) return { x: yardTf.pos.x, y: yardTf.pos.y };
+    }
+    return { x: this.map.width * 12, y: this.map.height * 12 };
+  }
+
   /**
    * Advance the match one fixed tick: let each AI think and submit its commands,
    * step the sim, then evaluate victory. Does nothing once the match is over.

@@ -18,7 +18,11 @@ export type Command =
   | { t: "cancelProduction"; building: EntityId; index: number }
   | { t: "placeBuilding"; playerId: number; defId: string; at: TileCoord }
   | { t: "deploy"; unit: EntityId }
-  | { t: "pause"; paused: boolean };
+  | { t: "pause"; paused: boolean }
+  // --- UX optimization intents (additive; see 10-interface-contracts.md) ---
+  | { t: "setStance"; units: EntityId[]; stance: "aggressive" | "guard" | "holdFire" }
+  | { t: "sellBuilding"; building: EntityId }
+  | { t: "toggleRepair"; entities: EntityId[] };
 
 /**
  * FIFO command queue. `submit` enqueues; `drain` returns and clears the pending

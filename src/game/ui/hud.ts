@@ -1,4 +1,4 @@
-import type { EntityId } from "../../engine/types";
+import { FIXED_STEP_MS, type EntityId } from "../../engine/types";
 import type { World } from "../../game/sim/world";
 import { getBuilding, getUnit, buildingsForFaction, unitsForFaction } from "../../game/data";
 import type { BuildingDef, ProducibleKind, UnitDef } from "../../game/data/schema";
@@ -49,7 +49,10 @@ export class Hud {
   private readonly paletteEl: HTMLElement;
   private readonly queueEl: HTMLElement;
   private readonly selectionEl: HTMLElement;
+  private readonly alertsEl: HTMLElement;
   private readonly pauseBtn: HTMLButtonElement;
+  /** Active alerts keyed by kind -> expiry sim-time (ms). */
+  private readonly alerts = new Map<string, { text: string; untilMs: number }>();
 
   private callbacks: HudCallbacks = {};
   private activeTab: TabId = "buildings";
@@ -80,6 +83,11 @@ export class Hud {
     btnRow.style.cssText = "display:flex;gap:4px;";
     btnRow.append(this.pauseBtn, menuBtn);
     resLine.append(this.creditsEl, btnRow);
+
+    // Alerts banner (low power / low funds / under attack).
+    this.alertsEl = this.el("div", "rt-hud-alerts");
+    this.alertsEl.style.cssText =
+      "display:flex;flex-direction:column;gap:2px;min-height:0;font-size:12px;font-weight:bold;";
 
     // Power bar.
     const powerWrap = this.el("div", "rt-hud-power");
@@ -119,6 +127,7 @@ export class Hud {
 
     this.root.append(
       resLine,
+      this.alertsEl,
       powerWrap,
       this.minimapHost,
       this.tabsEl,
@@ -134,6 +143,35 @@ export class Hud {
 
   setCallbacks(cb: HudCallbacks): void {
     this.callbacks = cb;
+  }
+
+  /**
+   * Raise a transient alert (UX item 10). `kind` de-dupes repeated alerts of
+   * the same type (e.g. a stream of `underAttack` events shows one banner). The
+   * banner clears automatically `durationMs` after the latest raise, measured
+   * in sim time supplied to {@link update}.
+   */
+  raiseAlert(kind: string, text: string, nowMs: number, durationMs = 4000): void {
+    this.alerts.set(kind, { text, untilMs: nowMs + durationMs });
+  }
+
+  private renderAlerts(nowMs: number): void {
+    let changed = false;
+    for (const [kind, a] of this.alerts) {
+      if (a.untilMs <= nowMs) {
+        this.alerts.delete(kind);
+        changed = true;
+      }
+    }
+    // Repaint only when the set changed to avoid per-frame DOM churn.
+    if (!changed && this.alertsEl.childElementCount === this.alerts.size) return;
+    this.alertsEl.replaceChildren();
+    for (const a of this.alerts.values()) {
+      const row = this.el("div");
+      row.textContent = a.text;
+      row.style.color = "#ff6a6a";
+      this.alertsEl.appendChild(row);
+    }
   }
 
   /** Attach the HUD overlay to a parent element. */
@@ -174,6 +212,7 @@ export class Hud {
     const player = world.players[playerId];
     if (!player) return;
 
+    this.renderAlerts(world.tick * FIXED_STEP_MS);
     this.creditsEl.textContent = `$${Math.floor(player.credits)}`;
 
     const produced = player.power.produced;

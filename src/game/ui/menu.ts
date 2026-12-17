@@ -76,6 +76,8 @@ export interface ResultsInfo {
 export interface MenuCallbacks {
   /** User confirmed a skirmish setup; start the match. */
   onStartSkirmish?(config: SkirmishConfig, setup: SkirmishSetup): void;
+  /** User chose the Campaign entry from the main menu. */
+  onCampaign?(): void;
   /** User asked to return to the main menu from the results screen. */
   onBackToMenu?(): void;
 }
@@ -142,8 +144,8 @@ export class Menu {
       this.title("RED TIDE"),
       this.subtitle("Original 2D real-time strategy"),
     );
-    const start = this.bigButton("Skirmish", () => this.showSetup());
-    panel.appendChild(start);
+    panel.appendChild(this.bigButton("Campaign", () => this.callbacks.onCampaign?.()));
+    panel.appendChild(this.bigButton("Skirmish", () => this.showSetup()));
     this.root.appendChild(panel);
   }
 

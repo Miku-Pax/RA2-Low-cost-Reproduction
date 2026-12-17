@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { TILE_SIZE } from "../types";
 import { Camera } from "./camera";
-import { MinimapLayout, minimapClickToCamera } from "./minimap";
+import { AttackPings, MinimapLayout, PING_TTL_MS, minimapClickToCamera } from "./minimap";
+import { makeWorld } from "../../game/sim/testutil";
 
 describe("MinimapLayout math", () => {
   it("round-trips world<->minimap for a square map", () => {
@@ -70,5 +71,53 @@ describe("minimapClickToCamera", () => {
     const result = minimapClickToCamera(L, { x: 50, y: 2 }, cam);
     expect(result).toBeNull();
     expect(cam.pos).toEqual(before);
+  });
+});
+
+describe("AttackPings (UX item 6 — minimap attack pings)", () => {
+  function victim(w: ReturnType<typeof makeWorld>, playerId: number): number {
+    const id = w.ecs.create();
+    w.ecs.add(id, "transform", { pos: { x: 120, y: 80 }, facing: 0 });
+    w.ecs.add(id, "owner", { playerId });
+    return id;
+  }
+
+  it("records a ping at the victim's position for the viewer's underAttack", () => {
+    const w = makeWorld();
+    const pings = new AttackPings();
+    pings.attach(w, 0);
+    const v = victim(w, 0);
+    w.events.emit("underAttack", { playerId: 0, victim: v });
+    expect(pings.count).toBe(1);
+    expect(pings.active()[0]).toMatchObject({ x: 120, y: 80 });
+  });
+
+  it("ignores underAttack events for other players", () => {
+    const w = makeWorld();
+    const pings = new AttackPings();
+    pings.attach(w, 0);
+    const v = victim(w, 1);
+    w.events.emit("underAttack", { playerId: 1, victim: v });
+    expect(pings.count).toBe(0);
+  });
+
+  it("expires pings after their time-to-live", () => {
+    const w = makeWorld();
+    const pings = new AttackPings();
+    pings.attach(w, 0);
+    w.events.emit("underAttack", { playerId: 0, victim: victim(w, 0) });
+    pings.tick(PING_TTL_MS - 1);
+    expect(pings.count).toBe(1);
+    pings.tick(2);
+    expect(pings.count).toBe(0);
+  });
+
+  it("stops recording after detach", () => {
+    const w = makeWorld();
+    const pings = new AttackPings();
+    pings.attach(w, 0);
+    pings.detach();
+    w.events.emit("underAttack", { playerId: 0, victim: victim(w, 0) });
+    expect(pings.count).toBe(0);
   });
 });

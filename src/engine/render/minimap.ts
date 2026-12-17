@@ -82,15 +82,72 @@ export class MinimapLayout {
   }
 }
 
+/**
+ * Attack-ping tracker (UX item 6): subscribes to the sim's `underAttack` event
+ * for the viewer and records the world position of each attacked entity so the
+ * minimap can flash a marker there. Pings fade out after {@link PING_TTL_MS}.
+ *
+ * It reads positions lazily at record time (the attacked entity is still alive
+ * when `underAttack` fires) and keeps no entity references, so a destroyed
+ * entity never leaves a dangling ping. Deterministic for tests: advance time
+ * via {@link tick} with the sim timestep rather than wall-clock.
+ */
+export const PING_TTL_MS = 3000;
+
+export interface AttackPing {
+  x: number;
+  y: number;
+  ageMs: number;
+}
+
+export class AttackPings {
+  private readonly pings: AttackPing[] = [];
+  private unsubscribe: (() => void) | undefined;
+
+  /** Begin listening for the viewer's `underAttack` events. */
+  attach(world: World, viewerPlayerId: number): void {
+    this.detach();
+    this.unsubscribe = world.events.on("underAttack", ({ playerId, victim }) => {
+      if (playerId !== viewerPlayerId) return;
+      const tf = world.ecs.get(victim, "transform");
+      if (!tf) return;
+      this.pings.push({ x: tf.pos.x, y: tf.pos.y, ageMs: 0 });
+    });
+  }
+
+  detach(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+  }
+
+  /** Age pings by `dtMs`, dropping expired ones. */
+  tick(dtMs: number): void {
+    for (const p of this.pings) p.ageMs += dtMs;
+    for (let i = this.pings.length - 1; i >= 0; i--) {
+      if (this.pings[i].ageMs >= PING_TTL_MS) this.pings.splice(i, 1);
+    }
+  }
+
+  active(): ReadonlyArray<AttackPing> {
+    return this.pings;
+  }
+
+  get count(): number {
+    return this.pings.length;
+  }
+}
+
 export interface MinimapOptions {
   viewerPlayerId: number;
   fog?: Fog;
+  pings?: AttackPings;
 }
 
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
   viewerPlayerId: number;
   fog?: Fog;
+  pings?: AttackPings;
 
   constructor(canvas: HTMLCanvasElement, opts: MinimapOptions) {
     const ctx = canvas.getContext("2d");
@@ -98,6 +155,7 @@ export class Minimap {
     this.ctx = ctx;
     this.viewerPlayerId = opts.viewerPlayerId;
     this.fog = opts.fog;
+    this.pings = opts.pings;
   }
 
   get canvas(): HTMLCanvasElement {
@@ -123,7 +181,26 @@ export class Minimap {
 
     this.drawTerrain(world, L);
     this.drawBlips(world, L);
+    this.drawPings(L);
     this.drawViewport(cam, L);
+  }
+
+  /** Flash attack pings as expanding red rings that fade with age. */
+  private drawPings(L: MinimapLayout): void {
+    if (!this.pings) return;
+    const ctx = this.ctx;
+    for (const ping of this.pings.active()) {
+      const t = Math.min(1, ping.ageMs / PING_TTL_MS);
+      // Pulse: ring radius grows, alpha fades.
+      const alpha = 1 - t;
+      const radius = 2 + t * 6;
+      const p = L.worldToMinimap({ x: ping.x, y: ping.y });
+      ctx.strokeStyle = `rgba(255,60,60,${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   private drawTerrain(world: World, L: MinimapLayout): void {

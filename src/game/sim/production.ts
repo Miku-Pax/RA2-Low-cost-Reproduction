@@ -16,6 +16,7 @@ import {
 } from "../data";
 import type { World } from "./world";
 import { canAfford, spendCredits, grantCredits, brownoutFactor } from "./economy";
+import { setMoveGoal } from "./movement";
 
 /**
  * Production: per-building queues that turn credits into units and buildings,
@@ -41,6 +42,48 @@ export const BUILD_RADIUS_TILES = 12;
 
 /** Fraction of a cancelled/sold item's spent cost returned to the player. */
 export const CANCEL_REFUND = 1;
+
+/**
+ * Per-building rally points (UX item 3). A rally point steers each unit a
+ * factory produces toward a chosen world location instead of leaving it to
+ * clump at the exit. Stored off-ECS keyed by world so it stays deterministic
+ * and needs no new component. Cleared when a building dies via {@link clearRally}
+ * or by setting an undefined point.
+ */
+const RALLY_POINTS = new WeakMap<World, Map<EntityId, import("../../engine/types").Vec2>>();
+
+function rallyMap(world: World): Map<EntityId, import("../../engine/types").Vec2> {
+  let m = RALLY_POINTS.get(world);
+  if (!m) {
+    m = new Map();
+    RALLY_POINTS.set(world, m);
+  }
+  return m;
+}
+
+/** Set (or clear, with `undefined`) a building's rally point. */
+export function setRallyPoint(
+  world: World,
+  building: EntityId,
+  to: import("../../engine/types").Vec2 | undefined,
+): void {
+  const m = rallyMap(world);
+  if (to) m.set(building, { x: to.x, y: to.y });
+  else m.delete(building);
+}
+
+/** Read a building's rally point, if any. */
+export function rallyPoint(
+  world: World,
+  building: EntityId,
+): import("../../engine/types").Vec2 | undefined {
+  return rallyMap(world).get(building);
+}
+
+/** Drop a building's rally point (call when the building is destroyed). */
+export function clearRally(world: World, building: EntityId): void {
+  rallyMap(world).delete(building);
+}
 
 /** Credits charged so far for an in-progress item. */
 export function chargedFor(def: UnitDef | BuildingDef, item: ProductionItem): number {
@@ -309,6 +352,13 @@ function finishItem(world: World, building: EntityId, playerId: number, def: Uni
   const unit = getUnit(def.id);
   if (unit) {
     const spawned = spawnUnit(world, building, playerId, unit);
+    // Rally point (UX item 3): send the fresh unit toward the factory's rally.
+    const rally = rallyPoint(world, building);
+    const mob = world.ecs.get(spawned, "mobility");
+    if (rally && mob) {
+      mob.path = [{ x: rally.x, y: rally.y }];
+      setMoveGoal(world, spawned, world.map.worldToTile(rally));
+    }
     world.events.emit("productionComplete", { building, defId: def.id, unit: spawned });
   } else {
     // Building completed in a factory queue: ready for placement by the HUD.

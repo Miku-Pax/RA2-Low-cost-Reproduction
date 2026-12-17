@@ -2,7 +2,7 @@
   "id": "FEAT-008",
   "type": "feat",
   "description": "Campaign (3 Allied + 3 Soviet missions) per .tasks/14-campaign-missions.md with an original story, a trigger system, objectives, reinforcements, briefings, and progression persistence. Also the full UX optimization set per .tasks/15-ux-optimizations.md (items not already delivered in FEAT-003/004). Depends on FEAT-007.",
-  "status": "pending",
+  "status": "completed",
   "steps": [
     "Implement src/game/campaign/{triggers,mission}.ts (event-bus-driven trigger/condition/action system).",
     "Author src/game/campaign/allies/{m1,m2,m3}.ts and soviets/{m1,m2,m3}.ts with escalating objectives and original lore/names.",
@@ -20,5 +20,5 @@
     "npm test"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Campaign: src/game/campaign/{triggers,mission,maps,index}.ts plus allies/{m1,m2,m3} and soviets/{m1,m2,m3}. Trigger system is poll-based (deterministic, order-independent) rather than event-subscription so missions never juggle listener lifetimes. MissionRuntime reuses the skirmish Sim and layers triggers; it marks defeat (reusing victory.isDefeated) only for players that started with a base/MCV, so infantry-only escort missions (m1) are never auto-defeated. Escortees are kind:neutral but on the player's teamId (0) so the player's own units never shoot them; on contact a trigger transfers ownership to the player for escorting. Briefing UI: src/game/ui/briefing.ts (CampaignUi select/briefing/results + ObjectiveTracker overlay). Progression persists to localStorage (campaign/index.ts) with injectable Storage for tests. Wired Campaign into menu.ts + main.ts alongside Skirmish; MatchView was generalized to a MatchLike interface + cameraFocus() so it drives both skirmish and missions, with a per-frame onFrame hook for the objective tracker and a revealArea() for trigger reveal actions. UX: added the missing items — rally points now honored in sim (production.setRallyPoint + step.ts setRally; produced units path to rally), idle-unit/idle-harvester cycle (engine/input/idle.ts, keys E/H), stances via new additive setStance command (keys G/Shift+G/D), one-click repair toggle + sell-for-refund via new additive toggleRepair/sellBuilding commands and sim/repair.ts (keys R/K), HUD low-power/low-funds/under-attack alerts (hud.raiseAlert wired to events), and minimap attack pings (render/minimap.ts AttackPings). Extended the frozen Command union additively (setStance/sellBuilding/toggleRepair) and documented it in .tasks/10-interface-contracts.md. assets/UX_CHECKLIST.md enumerates all 10 items + verification. Tests: 67 new (trigger conditions/system, 6 missions win+lose+fire-once, progression persistence, idle cycle, sell refund, repair toggle/heal/pause, stance/rally/sell/repair commands, attack pings). Full suite 325 passing; npm run build green. Determinism preserved (no Math.random/Date.now in sim/engine; ping/idle time is injected, not wall-clock)."
 }

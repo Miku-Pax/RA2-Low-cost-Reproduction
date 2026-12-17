@@ -1,8 +1,9 @@
 import { FIXED_STEP_MS, type EntityId, type Vec2 } from "../../engine/types";
 import { Camera } from "../../engine/render/camera";
 import { Renderer } from "../../engine/render/world";
-import { Minimap, minimapClickToCamera, MinimapLayout } from "../../engine/render/minimap";
+import { Minimap, minimapClickToCamera, MinimapLayout, AttackPings } from "../../engine/render/minimap";
 import { PointerInput } from "../../engine/input/pointer";
+import { nextIdleUnit } from "../../engine/input/idle";
 import { createFog } from "../../engine/map/fog";
 import { createAudio, type Mixer } from "../../engine/audio/mixer";
 import { bindAudio } from "../audio/bindings";
@@ -19,7 +20,24 @@ import { Hud } from "../ui/hud";
 import { contextCommand, attackMoveCommand, stopCommand, rallyCommand } from "../ui/commands";
 import { placeBuilding } from "../sim/production";
 import { getBuilding, getUnit } from "../data";
-import type { SkirmishMatch } from "./skirmish";
+import type { GameWorld } from "../sim/world";
+import type { TileMap } from "../../engine/map/tilemap";
+
+/**
+ * The minimum a runtime must expose for {@link MatchView} to drive it. Both the
+ * skirmish {@link SkirmishMatch} and the campaign MissionRuntime satisfy this,
+ * so the same canvas/input/HUD stack renders both.
+ */
+export interface MatchLike {
+  readonly world: GameWorld;
+  readonly map: TileMap;
+  readonly localPlayerId: number;
+  readonly isOver: boolean;
+  /** Advance one fixed sim tick. */
+  step(): unknown;
+  /** Camera focus in world (pixel) coordinates at mission start. */
+  cameraFocus(): Vec2;
+}
 
 /**
  * Live-match view + input runtime.
@@ -43,6 +61,7 @@ export class MatchView {
   private readonly hud: Hud;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimap: Minimap;
+  private readonly pings: AttackPings;
   private readonly audio: Mixer;
   private readonly audioCues: ReturnType<typeof bindAudio>;
   private readonly selection: Selection;
@@ -57,13 +76,17 @@ export class MatchView {
   private disposed = false;
   private attackMoveArmed = false;
   private minimapDragging = false;
+  /** Last entity the idle-unit hotkey centred on, for stable cycling. */
+  private lastIdleFocus = 0;
 
   private readonly disposers: Array<() => void> = [];
 
   constructor(
-    private readonly match: SkirmishMatch,
+    private readonly match: MatchLike,
     host: HTMLElement,
     private readonly onQuit: () => void,
+    /** Optional per-frame hook (e.g. campaign objective tracker). */
+    private readonly onFrame?: () => void,
   ) {
     const world = match.world;
     this.localPlayerId = match.localPlayerId >= 0 ? match.localPlayerId : 0;
@@ -81,12 +104,8 @@ export class MatchView {
 
     this.camera = new Camera();
     this.camera.setBounds(match.map.width, match.map.height);
-    // Center on the local player's start.
-    const start = match.starts.find((s) => s.playerId === this.localPlayerId) ?? match.starts[0];
-    if (start) {
-      const yardTf = world.ecs.get(start.yard, "transform");
-      if (yardTf) this.camera.centerOn(yardTf.pos);
-    }
+    // Center on the match's starting focus (local base / mission intro).
+    this.camera.centerOn(match.cameraFocus());
     this.camera.setZoom(1.5);
 
     this.renderer = new Renderer(ctx, { viewerPlayerId: this.localPlayerId, fog: this.fog });
@@ -99,10 +118,19 @@ export class MatchView {
     this.minimapCanvas.style.width = "100%";
     this.minimapCanvas.style.height = "100%";
     this.hud.minimapHost.appendChild(this.minimapCanvas);
-    this.minimap = new Minimap(this.minimapCanvas, { viewerPlayerId: this.localPlayerId, fog: this.fog });
+    this.pings = new AttackPings();
+    this.pings.attach(world, this.localPlayerId);
+    this.disposers.push(() => this.pings.detach());
+    this.minimap = new Minimap(this.minimapCanvas, {
+      viewerPlayerId: this.localPlayerId,
+      fog: this.fog,
+      pings: this.pings,
+    });
 
     this.audio = createAudio(window);
     this.audioCues = bindAudio(world.events, this.audio, { localPlayerId: this.localPlayerId });
+
+    this.wireAlerts(world);
 
     this.selection = new Selection(world);
     this.groups = new ControlGroups(world);
@@ -129,6 +157,15 @@ export class MatchView {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
+  }
+
+  /**
+   * Reveal a map area for the local player (used by campaign trigger `reveal`
+   * actions). Fog is re-derived from unit vision each tick, so this is a
+   * one-shot hint that exposes a region the player has not yet scouted.
+   */
+  revealArea(tx: number, ty: number, radiusTiles: number): void {
+    this.fog.reveal(this.localPlayerId, tx, ty, radiusTiles);
   }
 
   get isPaused(): boolean {
@@ -170,10 +207,29 @@ export class MatchView {
 
   private render(alpha: number): void {
     this.pointer.updatePan(FIXED_STEP_MS, { x: this.canvas.width, y: this.canvas.height });
+    if (!this.paused) this.pings.tick(FIXED_STEP_MS);
     this.renderer.draw(this.match.world, this.camera, alpha);
     this.drawMarquee();
     this.minimap.draw(this.match.world, this.camera);
     this.hud.update(this.match.world, this.localPlayerId, this.selection.toArray());
+    this.onFrame?.();
+  }
+
+  /** Subscribe to sim events that surface as HUD alerts (UX item 10). */
+  private wireAlerts(world: import("../sim/world").GameWorld): void {
+    const now = (): number => world.tick * FIXED_STEP_MS;
+    const mine = (playerId: number): boolean => playerId === this.localPlayerId;
+    this.disposers.push(
+      world.events.on("lowPower", ({ playerId }) => {
+        if (mine(playerId)) this.hud.raiseAlert("power", "Low power", now());
+      }),
+      world.events.on("insufficientFunds", ({ playerId }) => {
+        if (mine(playerId)) this.hud.raiseAlert("funds", "Insufficient funds", now());
+      }),
+      world.events.on("underAttack", ({ playerId }) => {
+        if (mine(playerId)) this.hud.raiseAlert("attack", "Under attack!", now());
+      }),
+    );
   }
 
   private drawMarquee(): void {
@@ -261,12 +317,42 @@ export class MatchView {
       }
       return;
     }
+    const world = this.match.world;
+    const sel = this.selection.toArray();
     switch (key) {
       case "a":
         this.attackMoveArmed = true;
         break;
       case "s":
-        this.submit(stopCommand(this.match.world, this.selection.toArray()));
+        this.submit(stopCommand(world, sel));
+        break;
+      case "g":
+        // Guard stance; shift+G sets hold-fire (both via setStance command).
+        world.submit({ t: "setStance", units: sel, stance: shift ? "holdFire" : "guard" });
+        break;
+      case "d":
+        // Default (aggressive) stance.
+        world.submit({ t: "setStance", units: sel, stance: "aggressive" });
+        break;
+      case "r":
+        // Toggle repair on the selection (buildings and damaged units).
+        if (sel.length > 0) world.submit({ t: "toggleRepair", entities: sel });
+        break;
+      case "k": {
+        // Sell the single selected owned building for a partial refund.
+        const building = sel.find(
+          (id) =>
+            world.ecs.has(id, "buildingKind") &&
+            world.ecs.get(id, "owner")?.playerId === this.localPlayerId,
+        );
+        if (building !== undefined) world.submit({ t: "sellBuilding", building });
+        break;
+      }
+      case "e":
+        this.focusNextIdle(false);
+        break;
+      case "h":
+        this.focusNextIdle(true);
         break;
       case "escape":
         this.selection.clear();
@@ -276,6 +362,15 @@ export class MatchView {
         this.setPaused(!this.paused);
         break;
     }
+  }
+
+  /** Select + centre the next idle unit (or harvester) for the local player. */
+  private focusNextIdle(harvestersOnly: boolean): void {
+    const next = nextIdleUnit(this.match.world, this.localPlayerId, this.lastIdleFocus, harvestersOnly);
+    if (next === 0) return;
+    this.lastIdleFocus = next;
+    this.selection.set([next]);
+    this.centerOnEntities([next]);
   }
 
   private wireHud(): void {

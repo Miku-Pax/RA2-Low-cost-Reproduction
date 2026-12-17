@@ -149,11 +149,20 @@ type Command =
   | { t: "cancelProduction"; building: EntityId; index: number }
   | { t: "placeBuilding"; playerId: number; defId: string; at: TileCoord }
   | { t: "deploy"; unit: EntityId }      // MCV -> yard, etc.
-  | { t: "pause"; paused: boolean };
+  | { t: "pause"; paused: boolean }
+  // UX-optimization intents (added additively in Batch 4 / FEAT-008):
+  | { t: "setStance"; units: EntityId[]; stance: "aggressive" | "guard" | "holdFire" }
+  | { t: "sellBuilding"; building: EntityId }
+  | { t: "toggleRepair"; entities: EntityId[] };
 ```
 
 The sim exposes `world.submit(cmd: Command)`; it applies commands at the start
 of the next tick. The renderer/HUD and AI both produce `Command`s only.
+
+> Extension note (FEAT-008): the `setStance`, `sellBuilding` and `toggleRepair`
+> variants were added additively for the UX-optimization set (stances, sell for
+> partial refund, one-click repair toggle). Existing variants are unchanged, so
+> prior consumers are unaffected. Any new consumer must handle the full union.
 
 ## 7. Rendering (owner: 08-render-camera-hud)
 

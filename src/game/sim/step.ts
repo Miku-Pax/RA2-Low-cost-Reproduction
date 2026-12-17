@@ -10,7 +10,9 @@ import {
   queueProduction,
   cancelProduction,
   placeBuilding,
+  setRallyPoint,
 } from "./production";
+import { stepRepair, sellBuilding, toggleRepair } from "./repair";
 import { getBuilding, getUnit } from "../data";
 import { TILE_SIZE } from "../../engine/types";
 import { stepMovement, assignFormation, setMoveGoal } from "./movement";
@@ -68,9 +70,10 @@ export class Sim {
     // 5. projectiles
     stepProjectiles(world);
 
-    // 6. economy (harvest cycle + power grid)
+    // 6. economy (harvest cycle + power grid + repair drip)
     stepHarvesters(world, this.pathfinder);
     stepEconomy(world);
+    stepRepair(world);
 
     // 7. death
     processDeaths(world);
@@ -131,9 +134,20 @@ export function applyCommand(world: World, pathfinder: Pathfinder, cmd: Command)
       deployUnit(world, cmd.unit);
       break;
     case "setRally":
+      setRallyPoint(world, cmd.building, cmd.to);
+      break;
+    case "setStance":
+      for (const id of cmd.units) setStance(world, id, cmd.stance);
+      break;
+    case "sellBuilding":
+      sellBuilding(world, cmd.building);
+      break;
+    case "toggleRepair":
+      for (const id of cmd.entities) toggleRepair(world, id);
+      break;
     case "pause":
-      // Rally points and pause are handled by input/mode layers in later
-      // features; the sim accepts and ignores them here.
+      // Pause is handled by the input/mode layer (loop gate); the sim accepts
+      // and ignores it here.
       break;
   }
 }
