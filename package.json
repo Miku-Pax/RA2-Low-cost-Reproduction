@@ -1,0 +1,21 @@
+{
+  "name": "red-tide",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Red Tide - a browser-based real-time strategy game inspired by classic 2D RTS gameplay (original assets only)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}
