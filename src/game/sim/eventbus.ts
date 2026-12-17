@@ -17,6 +17,16 @@ export interface SimEvents {
   creditsChanged: { playerId: number; credits: number; delta: number };
   productionComplete: { building: EntityId; defId: string; unit: EntityId };
   resourceDepleted: { at: TileCoord };
+  /** A weapon fired a shot (combat). `kind` is the projectile/weapon class. */
+  weaponFired: { attacker: EntityId; kind: string };
+  /** A projectile struck (combat/projectiles). */
+  projectileImpact: { target: EntityId; attacker: EntityId; kind: string };
+  /** A player entered a power brownout (economy). */
+  lowPower: { playerId: number };
+  /** A player tried to spend credits it did not have (production/economy). */
+  insufficientFunds: { playerId: number };
+  /** An owned entity took damage from an enemy (combat/damage). */
+  underAttack: { playerId: number; victim: EntityId };
 }
 
 export type SimEventName = keyof SimEvents;

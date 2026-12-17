@@ -6,6 +6,7 @@
   "description": "Red Tide - a browser-based real-time strategy game inspired by classic 2D RTS gameplay (original assets only)",
   "scripts": {
     "dev": "vite",
+    "genart": "vite-node src/tools/genart/cli.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

@@ -1,0 +1,62 @@
+{
+  "image": "effects.png",
+  "width": 256,
+  "height": 32,
+  "sprites": {
+    "effect/muzzle-flash": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "effect/explosion": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 24,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "effect/tracer": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 48,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "effect/smoke": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 72,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "effect/shield": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 96,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    }
+  }
+}

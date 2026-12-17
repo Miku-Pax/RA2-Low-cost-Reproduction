@@ -1,0 +1,95 @@
+{
+  "image": "terrain.png",
+  "width": 256,
+  "height": 32,
+  "sprites": {
+    "terrain/grass": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "terrain/dirt": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 24,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "terrain/water": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 48,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "terrain/rock": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 72,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "terrain/road": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 96,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "terrain/ore": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 120,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "terrain/gem": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 144,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "terrain/shore": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 168,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    }
+  }
+}

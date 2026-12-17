@@ -75,6 +75,14 @@ export function applyDamage(
   health.hp = after;
   const applied = before - after;
 
+  // Notify when an owned entity is hit by an enemy, so the HUD/audio can warn.
+  if (applied > 0) {
+    const owner = world.ecs.get(target, "owner");
+    if (owner) {
+      world.events.emit("underAttack", { playerId: owner.playerId, victim: target });
+    }
+  }
+
   let killed = false;
   if (after <= 0) {
     killed = true;

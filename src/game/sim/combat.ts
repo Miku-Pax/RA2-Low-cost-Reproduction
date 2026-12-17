@@ -197,6 +197,7 @@ export function stepCombat(
     const tgtTf = world.ecs.get(target, "transform")!;
     fireAt(world, id, from, target, tgtTf.pos, wdef);
     weapon.cooldownMs = wdef.cooldownMs;
+    world.events.emit("weaponFired", { attacker: id, kind: wdef.projectile });
   }
 
   return engaged;

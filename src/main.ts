@@ -13,6 +13,9 @@ import { Camera } from "./engine/render/camera";
 import { Renderer } from "./engine/render/world";
 import { Minimap, minimapClickToCamera, MinimapLayout } from "./engine/render/minimap";
 import { PointerInput } from "./engine/input/pointer";
+import { installAtlasProvider } from "./engine/render/loadAtlases";
+import { createAudio } from "./engine/audio/mixer";
+import { bindAudio } from "./game/audio/bindings";
 import {
   Selection,
   pickAt,
@@ -135,6 +138,11 @@ camera.setBounds(map.width, map.height);
 camera.centerOn(map.tileToWorld({ tx: 4, ty: 4 }));
 camera.setZoom(1.5);
 
+// Install the real procedurally-generated sprite atlas (replaces the FEAT-004
+// placeholder provider). Images decode asynchronously; the renderer shows a
+// brief coloured marker per entity until they are ready.
+installAtlasProvider();
+
 const renderer = new Renderer(ctx, { viewerPlayerId: LOCAL_PLAYER, fog });
 
 // HUD overlay (DOM) + its minimap canvas.
@@ -147,6 +155,12 @@ minimapCanvas.style.width = "100%";
 minimapCanvas.style.height = "100%";
 hud.minimapHost.appendChild(minimapCanvas);
 const minimap = new Minimap(minimapCanvas, { viewerPlayerId: LOCAL_PLAYER, fog });
+
+// --- Audio ------------------------------------------------------------------
+// The mixer starts suspended and resumes on the first user gesture (browser
+// autoplay policy). Bindings play synthesized, original SFX for sim events.
+const audio = createAudio(window);
+const audioCues = bindAudio(world.events, audio, { localPlayerId: LOCAL_PLAYER });
 
 // --- Input ------------------------------------------------------------------
 const selection = new Selection(world);
@@ -162,12 +176,14 @@ pointer.setHandlers({
     if (attackMoveArmed) {
       submit(attackMoveCommand(world, worldPt, selection.toArray()));
       attackMoveArmed = false;
+      audioCues.order();
       return;
     }
     const hit = pickAt(world, worldPt);
     const owned = hit !== 0 && world.ecs.get(hit, "owner")?.playerId === LOCAL_PLAYER;
     if (owned) {
       selection.apply([hit], mods.shift ? "add" : "replace");
+      audioCues.select();
     } else if (!mods.shift) {
       selection.clear();
     }
@@ -183,6 +199,7 @@ pointer.setHandlers({
   onBoxSelect(rect, mods) {
     const ids = pickInRect(world, LOCAL_PLAYER, rect);
     selection.apply(ids, mods.shift ? "add" : "replace");
+    if (ids.length > 0) audioCues.select();
   },
   onContext(screen, mods) {
     const worldPt = camera.screenToWorld(screen);
@@ -191,16 +208,17 @@ pointer.setHandlers({
     const rally = rallyCommand(world, LOCAL_PLAYER, sel, worldPt);
     if (rally.length > 0) {
       submit(rally);
+      audioCues.order();
       return;
     }
     const hit = pickAt(world, worldPt);
-    submit(
-      contextCommand(
-        world,
-        { entity: hit, world: worldPt },
-        { playerId: LOCAL_PLAYER, selection: sel, queue: mods.shift },
-      ),
+    const cmds = contextCommand(
+      world,
+      { entity: hit, world: worldPt },
+      { playerId: LOCAL_PLAYER, selection: sel, queue: mods.shift },
     );
+    submit(cmds);
+    if (cmds.length > 0) audioCues.order();
   },
   onKey(key, mods) {
     handleKey(key, mods.ctrl, mods.shift);

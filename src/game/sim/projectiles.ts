@@ -101,6 +101,7 @@ function targetPoint(world: World, p: Projectile): Vec2 {
 /** Resolve an impact: primary damage plus optional splash. */
 function impact(world: World, p: Projectile): void {
   p.done = true;
+  world.events.emit("projectileImpact", { target: p.target, attacker: p.attacker, kind: p.kind });
   // Primary hit on the intended target if it is still alive.
   if (world.ecs.alive(p.target) && world.ecs.has(p.target, "health")) {
     applyDamage(world, p.target, p.damage, p.damageKind, p.attacker);

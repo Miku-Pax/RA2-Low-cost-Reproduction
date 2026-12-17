@@ -1,0 +1,73 @@
+{
+  "image": "ui.png",
+  "width": 256,
+  "height": 32,
+  "sprites": {
+    "ui/cursor-default": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/cursor-attack": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 24,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/cursor-move": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 48,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/button": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 72,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/panel": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 96,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/blip": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 120,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    }
+  }
+}

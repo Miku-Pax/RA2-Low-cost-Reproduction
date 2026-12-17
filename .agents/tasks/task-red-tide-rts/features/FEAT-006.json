@@ -2,7 +2,7 @@
   "id": "FEAT-006",
   "type": "feat",
   "description": "Original art pipeline per .tasks/11-art-pipeline.md and audio per .tasks/12-audio.md. Procedurally generate 100% original sprite atlases (terrain, buildings, 8-facing units, effects, UI) and synthesize/author original or CC0 audio wired to the event bus. Replaces placeholder sprites from FEAT-004. Depends on FEAT-002 (sprite keys) and FEAT-004 (consumption).",
-  "status": "pending",
+  "status": "completed",
   "steps": [
     "Implement src/tools/genart/{terrain,buildings,units,effects,ui}.ts producing deterministic atlases to src/assets/atlases/*.png + JSON frame maps; add `npm run genart`.",
     "Write assets/STYLE_GUIDE.md (24px tiles, 8 facings, faction palettes) and assets/CREDITS.md (all original).",
@@ -20,5 +20,5 @@
     "npm test"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Art: zero-dep PNG encoder (src/tools/genart/png.ts, stored zlib blocks) makes generation byte-for-byte deterministic. `npm run genart` uses vite-node (locally installed via vitest) to run TS with extensionless imports; tsx is NOT locally installed (npx would hit the network), so vite-node was chosen. Atlases written to src/assets/atlases/*.png + *.json, keyed by data sprite strings; units carry 8 facings. Runtime AtlasProvider (src/engine/render/atlasProvider.ts) loads them via Vite ?url imports and replaces the FEAT-004 PlaceholderProvider in main.ts. Audio: WebAudio Mixer (master->sfx+music) + synthesized SFX; bindings subscribe to the sim event bus. Extended SimEvents ADDITIVELY with weaponFired, projectileImpact, lowPower, insufficientFunds, underAttack and emit them from combat.ts/projectiles.ts/damage.ts; select/order acks are imperative (fired from input in main.ts). underAttack is throttled (4s). Note: generated PNGs are uncompressed (units.png ~4.2MB, buildings.png ~1MB) because the encoder uses stored deflate blocks for determinism; functional but heavy. Tests +20 (coverage, determinism, audio mock, mixer) -> 230 total, all green. build + genart verified."
 }
