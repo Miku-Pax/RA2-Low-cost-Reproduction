@@ -1,0 +1,105 @@
+import { describe, it, expect } from "vitest";
+import { type EntityId } from "../../engine/types";
+import { tileToWorld, worldToTile } from "../../engine/math/grid";
+import { makeWorld, setTile } from "./testutil";
+import { getBuilding } from "../data";
+import { createSim } from "./step";
+import type { GameWorld } from "./world";
+
+function addYard(world: GameWorld, playerId: number, tx: number, ty: number): EntityId {
+  const def = getBuilding("yard")!;
+  const id = world.ecs.create();
+  world.ecs.add(id, "transform", { pos: tileToWorld({ tx, ty }), facing: 0 });
+  world.ecs.add(id, "buildingKind", { defId: "yard" });
+  world.ecs.add(id, "owner", { playerId });
+  world.ecs.add(id, "footprint", { w: def.footprint.w, h: def.footprint.h });
+  return id;
+}
+
+function addBarracks(world: GameWorld, playerId: number, tx: number, ty: number): EntityId {
+  const def = getBuilding("barracks")!;
+  const id = world.ecs.create();
+  world.ecs.add(id, "transform", { pos: tileToWorld({ tx, ty }), facing: 0 });
+  world.ecs.add(id, "buildingKind", { defId: "barracks" });
+  world.ecs.add(id, "owner", { playerId });
+  world.ecs.add(id, "footprint", { w: def.footprint.w, h: def.footprint.h });
+  world.ecs.add(id, "production", { queue: [], progressMs: 0 });
+  return id;
+}
+
+function addPower(world: GameWorld, playerId: number, tx: number, ty: number): EntityId {
+  const def = getBuilding("power-plant")!;
+  const id = world.ecs.create();
+  world.ecs.add(id, "transform", { pos: tileToWorld({ tx, ty }), facing: 0 });
+  world.ecs.add(id, "buildingKind", { defId: "power-plant" });
+  world.ecs.add(id, "owner", { playerId });
+  world.ecs.add(id, "footprint", { w: def.footprint.w, h: def.footprint.h });
+  return id;
+}
+
+describe("sim tick order + command application", () => {
+  it("advances the tick counter one per step", () => {
+    const world = makeWorld();
+    const sim = createSim(world);
+    sim.run(10);
+    expect(world.tick).toBe(10);
+  });
+
+  it("is deterministic for the same seed + command stream", () => {
+    const build = () => {
+      const w = makeWorld(24, 24, 5000, 99);
+      addPower(w, 0, 3, 3);
+      addBarracks(w, 0, 6, 6);
+      setTile(w.map, 9, 9, "ore", 1000);
+      return w;
+    };
+    const a = build();
+    const b = build();
+    const simA = createSim(a);
+    const simB = createSim(b);
+    const barracksA = a.ecs.query("production")[0];
+    const barracksB = b.ecs.query("production")[0];
+    a.submit({ t: "queueProduction", building: barracksA, defId: "allies-rifleman" });
+    b.submit({ t: "queueProduction", building: barracksB, defId: "allies-rifleman" });
+    simA.run(300);
+    simB.run(300);
+    expect(a.players[0].credits).toBe(b.players[0].credits);
+    expect(a.ecs.query("unitKind").length).toBe(b.ecs.query("unitKind").length);
+    expect(a.rng.getState()).toBe(b.rng.getState());
+  });
+
+  it("queued production spawns a unit through the full tick", () => {
+    const world = makeWorld(24, 24, 5000);
+    addPower(world, 0, 3, 3);
+    const barracks = addBarracks(world, 0, 6, 6);
+    const sim = createSim(world);
+    world.submit({ t: "queueProduction", building: barracks, defId: "allies-rifleman" });
+    sim.run(220);
+    expect(world.ecs.query("unitKind").length).toBe(1);
+  });
+
+  it("a move command routes a unit across the map", () => {
+    const world = makeWorld(24, 24);
+    const sim = createSim(world);
+    const unit = world.ecs.create();
+    world.ecs.add(unit, "transform", { pos: tileToWorld({ tx: 2, ty: 2 }), facing: 0 });
+    world.ecs.add(unit, "owner", { playerId: 0 });
+    world.ecs.add(unit, "mobility", { speed: 3, domain: "land" });
+    world.submit({ t: "move", units: [unit], to: tileToWorld({ tx: 18, ty: 2 }), formation: false });
+    sim.run(600);
+    const tile = worldToTile(world.ecs.get(unit, "transform")!.pos);
+    expect(Math.abs(tile.tx - 18)).toBeLessThanOrEqual(1);
+  });
+
+  it("placeBuilding command is validated and spawns on legal ground", () => {
+    const world = makeWorld(32, 32);
+    addYard(world, 0, 10, 10);
+    const sim = createSim(world);
+    world.submit({ t: "placeBuilding", playerId: 0, defId: "power-plant", at: { tx: 14, ty: 14 } });
+    sim.step();
+    const built = world.ecs
+      .query("buildingKind")
+      .filter((e) => world.ecs.get(e, "buildingKind")!.defId === "power-plant");
+    expect(built.length).toBe(1);
+  });
+});

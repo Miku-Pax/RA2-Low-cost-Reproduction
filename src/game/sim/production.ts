@@ -1,0 +1,312 @@
+import {
+  TILE_SIZE,
+  type EntityId,
+  type TileCoord,
+} from "../../engine/types";
+import { FIXED_STEP_MS } from "../../engine/types";
+import type { ProductionItem } from "../../engine/ecs";
+import { tileToWorld } from "../../engine/math/grid";
+import type { Domain } from "../../engine/map/terrain";
+import {
+  getBuilding,
+  getDef,
+  getUnit,
+  type BuildingDef,
+  type UnitDef,
+} from "../data";
+import type { World } from "./world";
+import { canAfford, spendCredits, grantCredits, brownoutFactor } from "./economy";
+
+/**
+ * Production: per-building queues that turn credits into units and buildings,
+ * and building-placement validation.
+ *
+ * Non-destructive queue (UX item 2): each `ProductionItem` tracks its own
+ * accumulated `spentMs`. Only the head item advances; queuing more items never
+ * resets the head's progress. Credits are charged incrementally over the build
+ * time (classic drip): each tick charges the slice of cost proportional to the
+ * build-time slice completed that tick. If the player can't afford the slice the
+ * item HOLDS (no progress, no charge) rather than being dropped. Cancelling an
+ * item refunds exactly the credits charged so far (cost * spentMs / buildTime).
+ *
+ * Brownout slows the drip: the per-tick build progress is scaled by the owner's
+ * power factor, so an under-powered base builds slower (see economy.ts).
+ *
+ * Placement validation ({@link canPlaceBuilding}) checks the footprint fits on
+ * buildable terrain and sits within the build radius of a Construction Yard.
+ */
+
+/** Tiles from a Construction Yard within which new buildings may be placed. */
+export const BUILD_RADIUS_TILES = 12;
+
+/** Fraction of a cancelled/sold item's spent cost returned to the player. */
+export const CANCEL_REFUND = 1;
+
+/** Credits charged so far for an in-progress item. */
+export function chargedFor(def: UnitDef | BuildingDef, item: ProductionItem): number {
+  if (def.buildTimeMs <= 0) return def.cost;
+  const frac = Math.min(1, item.spentMs / def.buildTimeMs);
+  return def.cost * frac;
+}
+
+/** Queue a new production item onto a building. Returns the new queue length, or -1 on error. */
+export function queueProduction(world: World, building: EntityId, defId: string): number {
+  const prod = world.ecs.get(building, "production");
+  if (!prod) return -1;
+  const def = getDef(defId);
+  if (!def) return -1;
+  prod.queue.push({ defId, spentMs: 0 });
+  // progressMs mirrors the head item's spentMs for renderer/HUD convenience.
+  if (prod.queue.length === 1) prod.progressMs = 0;
+  return prod.queue.length;
+}
+
+/**
+ * Cancel the queue item at `index`, refunding the credits charged so far. The
+ * head item (index 0) keeps the remaining items' progress intact.
+ */
+export function cancelProduction(world: World, building: EntityId, index: number): boolean {
+  const prod = world.ecs.get(building, "production");
+  if (!prod || index < 0 || index >= prod.queue.length) return false;
+  const owner = world.ecs.get(building, "owner");
+  const item = prod.queue[index];
+  const def = getDef(item.defId);
+  if (def && owner) {
+    const refund = chargedFor(def, item) * CANCEL_REFUND;
+    if (refund > 0) grantCredits(world, owner.playerId, refund);
+  }
+  prod.queue.splice(index, 1);
+  if (index === 0) prod.progressMs = prod.queue.length > 0 ? prod.queue[0].spentMs : 0;
+  return true;
+}
+
+/**
+ * Validate a building placement for `playerId` at tile `at`.
+ *
+ * Rules:
+ *   1. the whole footprint is in bounds and on land-buildable terrain
+ *      (not water/rock/resource tiles);
+ *   2. no footprint tile overlaps an existing building's footprint;
+ *   3. at least one footprint tile is within {@link BUILD_RADIUS_TILES} of a
+ *      Construction Yard the player owns (adjacency to the base).
+ */
+export function canPlaceBuilding(world: World, playerId: number, defId: string, at: TileCoord): boolean {
+  const def = getBuilding(defId);
+  if (!def) return false;
+  const { w, h } = def.footprint;
+
+  // 1. terrain buildable across the footprint.
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      const tx = at.tx + dx;
+      const ty = at.ty + dy;
+      const kind = world.map.terrainAt(tx, ty);
+      if (kind === "land" || kind === "road") continue;
+      return false; // water / rock / ore / gem are not buildable ground
+    }
+  }
+
+  // 2. no overlap with an existing building footprint.
+  const occupied = occupiedTiles(world);
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      if (occupied.has(tileKey(at.tx + dx, at.ty + dy))) return false;
+    }
+  }
+
+  // 3. within build radius of one of the player's yards.
+  const yards = yardTiles(world, playerId);
+  if (yards.length === 0) return false;
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      const tx = at.tx + dx;
+      const ty = at.ty + dy;
+      for (const y of yards) {
+        if (Math.max(Math.abs(tx - y.tx), Math.abs(ty - y.ty)) <= BUILD_RADIUS_TILES) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function tileKey(tx: number, ty: number): number {
+  return ty * 100000 + tx;
+}
+
+/** Set of tile keys occupied by existing building footprints. */
+function occupiedTiles(world: World): Set<number> {
+  const set = new Set<number>();
+  for (const e of world.ecs.query("buildingKind", "transform", "footprint")) {
+    const tf = world.ecs.get(e, "transform")!;
+    const fp = world.ecs.get(e, "footprint")!;
+    const origin = world.map.worldToTile(tf.pos);
+    for (let dy = 0; dy < fp.h; dy++) {
+      for (let dx = 0; dx < fp.w; dx++) {
+        set.add(tileKey(origin.tx + dx, origin.ty + dy));
+      }
+    }
+  }
+  return set;
+}
+
+/** Yard footprint tiles for a player, used for build-radius checks. */
+function yardTiles(world: World, playerId: number): TileCoord[] {
+  const out: TileCoord[] = [];
+  for (const e of world.ecs.query("buildingKind", "owner", "transform")) {
+    if (world.ecs.get(e, "owner")!.playerId !== playerId) continue;
+    if (world.ecs.get(e, "buildingKind")!.defId !== "yard") continue;
+    const tf = world.ecs.get(e, "transform")!;
+    const fp = world.ecs.get(e, "footprint");
+    const origin = world.map.worldToTile(tf.pos);
+    if (fp) {
+      for (let dy = 0; dy < fp.h; dy++) {
+        for (let dx = 0; dx < fp.w; dx++) {
+          out.push({ tx: origin.tx + dx, ty: origin.ty + dy });
+        }
+      }
+    } else {
+      out.push(origin);
+    }
+  }
+  return out;
+}
+
+/**
+ * Place a building for `playerId` at `at` if the placement is legal. Spawns the
+ * building entity (health/owner/buildingKind/footprint/vision/transform and,
+ * when the def carries one, a weapon) and returns its id, or 0 if rejected.
+ */
+export function placeBuilding(world: World, playerId: number, defId: string, at: TileCoord): EntityId {
+  if (!canPlaceBuilding(world, playerId, defId, at)) return 0;
+  const def = getBuilding(defId);
+  if (!def) return 0;
+
+  const id = world.ecs.create();
+  // Anchor transform at the footprint center so distance math is symmetric.
+  const center = {
+    x: (at.tx + def.footprint.w / 2) * TILE_SIZE,
+    y: (at.ty + def.footprint.h / 2) * TILE_SIZE,
+  };
+  world.ecs.add(id, "transform", { pos: center, facing: 0 });
+  world.ecs.add(id, "buildingKind", { defId });
+  world.ecs.add(id, "owner", { playerId });
+  world.ecs.add(id, "health", { hp: def.hp, max: def.hp, armor: def.armor });
+  world.ecs.add(id, "footprint", { w: def.footprint.w, h: def.footprint.h });
+  world.ecs.add(id, "vision", { range: def.vision });
+  world.ecs.add(id, "selectable", { selected: false, radius: TILE_SIZE * 0.5 });
+  if (def.weapon) world.ecs.add(id, "weapon", { defId, cooldownMs: 0 });
+
+  world.events.emit("entitySpawned", { id });
+  world.events.emit("buildingPlaced", { id, playerId, at });
+  return id;
+}
+
+/** Spawn a produced unit near its factory, aimed at the rally/exit tile. */
+function spawnUnit(world: World, factory: EntityId, playerId: number, def: UnitDef): EntityId {
+  const id = world.ecs.create();
+  const factTf = world.ecs.get(factory, "transform");
+  const origin: TileCoord = factTf ? world.map.worldToTile(factTf.pos) : { tx: 0, ty: 0 };
+  // Place on the nearest passable land tile just below the factory.
+  const spawnTile = nearestFreeTile(world, { tx: origin.tx, ty: origin.ty + 2 }, def.domain === "water" ? "water" : "land");
+  world.ecs.add(id, "transform", { pos: tileToWorld(spawnTile), facing: 0 });
+  world.ecs.add(id, "unitKind", { defId: def.id });
+  world.ecs.add(id, "owner", { playerId });
+  world.ecs.add(id, "health", { hp: def.hp, max: def.hp, armor: def.armor });
+  world.ecs.add(id, "vision", { range: def.vision });
+  world.ecs.add(id, "selectable", { selected: false, radius: TILE_SIZE * 0.4 });
+  if (def.domain !== "air") {
+    world.ecs.add(id, "mobility", { speed: def.speed, domain: def.domain === "water" ? "water" : "land" });
+  } else {
+    world.ecs.add(id, "mobility", { speed: def.speed, domain: "land" });
+  }
+  if (def.weapon) world.ecs.add(id, "weapon", { defId: def.id, cooldownMs: 0 });
+  if (def.role === "harvester") {
+    world.ecs.add(id, "harvester", { carrying: 0, capacity: 1000, state: "idle" });
+  }
+  world.events.emit("entitySpawned", { id });
+  return id;
+}
+
+/** Nearest passable tile to `from` for `domain` (rings outward). */
+function nearestFreeTile(world: World, from: TileCoord, domain: Domain): TileCoord {
+  if (world.map.passable(from.tx, from.ty, domain)) return from;
+  for (let r = 1; r <= 10; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dy = -r; dy <= r; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const t: TileCoord = { tx: from.tx + dx, ty: from.ty + dy };
+        if (world.map.passable(t.tx, t.ty, domain)) return t;
+      }
+    }
+  }
+  return from;
+}
+
+/**
+ * Advance all production queues one tick. For each building with a non-empty
+ * queue, progress the head item, charging credits incrementally and holding on
+ * insufficient funds. On completion a unit is spawned (for unit defs) or the
+ * `productionComplete` event fires (for building defs, which the HUD turns into
+ * a placement cursor); the item is removed and the next begins.
+ */
+export function stepProduction(world: World): void {
+  for (const building of world.ecs.query("production")) {
+    const prod = world.ecs.get(building, "production")!;
+    if (prod.queue.length === 0) {
+      prod.progressMs = 0;
+      continue;
+    }
+    const owner = world.ecs.get(building, "owner");
+    if (!owner) continue;
+    const player = world.players[owner.playerId];
+    if (!player) continue;
+
+    const item = prod.queue[0];
+    const def = getDef(item.defId);
+    if (!def) {
+      prod.queue.shift();
+      continue;
+    }
+
+    const factor = brownoutFactor(player);
+    const stepMs = FIXED_STEP_MS * factor;
+    const remainingMs = Math.max(0, def.buildTimeMs - item.spentMs);
+    const advanceMs = Math.min(stepMs, remainingMs);
+
+    if (advanceMs > 0 && def.buildTimeMs > 0) {
+      // Charge the slice of cost for this tick's slice of build time.
+      const sliceCost = def.cost * (advanceMs / def.buildTimeMs);
+      if (!canAfford(world, owner.playerId, sliceCost)) {
+        // HOLD: not enough credits. Keep progress, charge nothing, no advance.
+        continue;
+      }
+      spendCredits(world, owner.playerId, sliceCost);
+      item.spentMs += advanceMs;
+    }
+    prod.progressMs = item.spentMs;
+
+    if (item.spentMs >= def.buildTimeMs) {
+      // Completed. For free/instant items (buildTime 0) charge the full cost now.
+      if (def.buildTimeMs <= 0) {
+        if (!canAfford(world, owner.playerId, def.cost)) continue;
+        spendCredits(world, owner.playerId, def.cost);
+      }
+      finishItem(world, building, owner.playerId, def);
+      prod.queue.shift();
+      prod.progressMs = prod.queue.length > 0 ? prod.queue[0].spentMs : 0;
+    }
+  }
+}
+
+function finishItem(world: World, building: EntityId, playerId: number, def: UnitDef | BuildingDef): void {
+  const unit = getUnit(def.id);
+  if (unit) {
+    const spawned = spawnUnit(world, building, playerId, unit);
+    world.events.emit("productionComplete", { building, defId: def.id, unit: spawned });
+  } else {
+    // Building completed in a factory queue: ready for placement by the HUD.
+    world.events.emit("productionComplete", { building, defId: def.id, unit: 0 });
+  }
+}
