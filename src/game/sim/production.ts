@@ -197,6 +197,11 @@ export function placeBuilding(world: World, playerId: number, defId: string, at:
   world.ecs.add(id, "vision", { range: def.vision });
   world.ecs.add(id, "selectable", { selected: false, radius: TILE_SIZE * 0.5 });
   if (def.weapon) world.ecs.add(id, "weapon", { defId, cooldownMs: 0 });
+  // Buildings that produce units carry a production queue so they can be given
+  // `queueProduction` commands. Non-producers (power, walls) get none.
+  if (def.produces && def.produces.length > 0) {
+    world.ecs.add(id, "production", { queue: [], progressMs: 0 });
+  }
 
   world.events.emit("entitySpawned", { id });
   world.events.emit("buildingPlaced", { id, playerId, at });

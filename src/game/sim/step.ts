@@ -11,6 +11,8 @@ import {
   cancelProduction,
   placeBuilding,
 } from "./production";
+import { getBuilding, getUnit } from "../data";
+import { TILE_SIZE } from "../../engine/types";
 import { stepMovement, assignFormation, setMoveGoal } from "./movement";
 import { stepCombat, setStance, setAttackMove, attackMoveDest } from "./combat";
 import { stepProjectiles } from "./projectiles";
@@ -125,13 +127,66 @@ export function applyCommand(world: World, pathfinder: Pathfinder, cmd: Command)
     case "placeBuilding":
       placeBuilding(world, cmd.playerId, cmd.defId, cmd.at);
       break;
-    case "setRally":
     case "deploy":
+      deployUnit(world, cmd.unit);
+      break;
+    case "setRally":
     case "pause":
-      // Rally points, MCV deploy and pause are handled by input/mode layers in
-      // later features; the sim accepts and ignores them here.
+      // Rally points and pause are handled by input/mode layers in later
+      // features; the sim accepts and ignores them here.
       break;
   }
+}
+
+/**
+ * Deploy a mobile unit into its structure. The only deployable unit today is
+ * the MCV (`base-crawler`, role "mcv"), which unpacks into a Construction Yard
+ * on the tile it occupies. The yard is placed directly (bypassing the normal
+ * build-radius check, since deploying founds a fresh base), and the MCV entity
+ * is consumed. Deploy is rejected if the footprint does not fit on buildable
+ * ground, leaving the MCV intact.
+ */
+export function deployUnit(world: World, unit: EntityId): EntityId {
+  const kind = world.ecs.get(unit, "unitKind");
+  const owner = world.ecs.get(unit, "owner");
+  const tf = world.ecs.get(unit, "transform");
+  if (!kind || !owner || !tf) return 0;
+  const udef = getUnit(kind.defId);
+  if (!udef || udef.role !== "mcv") return 0;
+
+  const yardDef = getBuilding("yard");
+  if (!yardDef) return 0;
+  const { w, h } = yardDef.footprint;
+  // Anchor the yard footprint centered on the MCV's tile.
+  const center = world.map.worldToTile(tf.pos);
+  const originTx = center.tx - Math.floor(w / 2);
+  const originTy = center.ty - Math.floor(h / 2);
+
+  // The footprint must sit on buildable ground.
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      const terrain = world.map.terrainAt(originTx + dx, originTy + dy);
+      if (terrain !== "land" && terrain !== "road") return 0;
+    }
+  }
+
+  const id = world.ecs.create();
+  const worldCenter = {
+    x: (originTx + w / 2) * TILE_SIZE,
+    y: (originTy + h / 2) * TILE_SIZE,
+  };
+  world.ecs.add(id, "transform", { pos: worldCenter, facing: 0 });
+  world.ecs.add(id, "buildingKind", { defId: "yard" });
+  world.ecs.add(id, "owner", { playerId: owner.playerId });
+  world.ecs.add(id, "health", { hp: yardDef.hp, max: yardDef.hp, armor: yardDef.armor });
+  world.ecs.add(id, "footprint", { w, h });
+  world.ecs.add(id, "vision", { range: yardDef.vision });
+  world.ecs.add(id, "selectable", { selected: false, radius: TILE_SIZE * 0.5 });
+
+  world.ecs.destroy(unit);
+  world.events.emit("entitySpawned", { id });
+  world.events.emit("buildingPlaced", { id, playerId: owner.playerId, at: { tx: originTx, ty: originTy } });
+  return id;
 }
 
 function moveUnits(

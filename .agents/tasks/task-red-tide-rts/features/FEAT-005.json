@@ -2,7 +2,7 @@
   "id": "FEAT-005",
   "type": "feat",
   "description": "Computer opponent (skirmish AI) per .tasks/09-ai-opponent.md with Easy/Normal/Hard tiers. Emits only Commands; respects fog and affordability (Hard may use a documented economy bonus only). Depends on FEAT-001..004.",
-  "status": "pending",
+  "status": "completed",
   "steps": [
     "Implement src/game/ai/{index,economy,build-order,military,scout}.ts conforming to AiController.",
     "Economy management (harvesters, refineries, power before brownout, expansion); faction build orders; threat map, defense, attack waves, retreat; scouting.",
@@ -19,5 +19,5 @@
     "npm test"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Implemented src/game/ai/{index,economy,build-order,military,scout}.ts plus an internal shared knowledge.ts (fog-gated observations + deterministic placement search). AiController conforms to the frozen contract (playerId, difficulty, think(world):Command[]); think is self-throttled by difficulty cadence off world.tick, so it is safe to call every sim tick. AI emits ONLY Commands and never mutates the world except the Hard credit trickle. DOCUMENTED HARD HANDICAP: credit trickle = HARD_CREDIT_TRICKLE (25 credits per think, ~60/sec at Hard cadence) granted via grantCredits; Easy/Normal get 0. It is an economy-only bonus; Hard gets no vision/fog cheats and issues no illegal commands (asserted on all tiers). Determinism: no Math.random/Date.now; only world.tick for timing. Two minimal, correct sim seams were needed so a skirmish is actually runnable (previously no-ops that later features own): (1) placeBuilding now attaches a production component to buildings whose def has `produces` (barracks/war-factory/etc.) so placed producers can build units; (2) the `deploy` command is now functional in applyCommand via exported deployUnit(), converting a role:mcv base-crawler into a Construction Yard on its tile (footprint must be on land/road). Added spawnStartingLoadout() in ai/index.ts as a small, clearly-named skirmish bootstrap (MCV + starting infantry + credits) that FEAT-007 can build on or replace. Tests: src/game/ai/skirmish.test.ts (headless integration: deploy->yard, power+refinery+production building, unit production, launches an attack within a 90s sim bound; asserts zero illegal commands on easy/normal/hard; asserts every emitted placeBuilding is legal; determinism same-seed; Easy vs Hard differ measurably in army size). src/game/ai/ai.test.ts (12 unit tests for economy/scout/fog/military/difficulty). Note: first-attack time is NOT monotonic with difficulty (Easy's smaller armyTarget makes it attack sooner with a weaker wave); army size is the clean discriminator, tested as such. Full suite green: 210 tests (192 prior + 18 new); npm run build clean."
 }

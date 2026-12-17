@@ -8,7 +8,7 @@ export type { SaveGame } from "./save";
 export { serialize, deserialize, SAVE_VERSION } from "./save";
 
 // Core simulation systems (FEAT-003).
-export { Sim, createSim, applyCommand } from "./step";
+export { Sim, createSim, applyCommand, deployUnit } from "./step";
 export {
   addCredits,
   grantCredits,
