@@ -2,7 +2,7 @@
   "id": "FEAT-004",
   "type": "feat",
   "description": "Rendering + input: camera/sprites/world-render/minimap/HUD per .tasks/08-render-camera-hud.md, and input/selection/control-groups/command-mapping per .tasks/07-input-selection.md. Depends on FEAT-001 and FEAT-003. May use placeholder colored sprites until art (FEAT-006) lands.",
-  "status": "pending",
+  "status": "completed",
   "steps": [
     "Implement .tasks/08-render-camera-hud.md: src/engine/render/{camera,sprites,world,minimap}.ts and src/game/ui/hud.ts (DOM overlay sidebar + minimap host). Render reads world only; 8-facing sprite selection; y-sorted entities; fog overlay; selection/health bars.",
     "Implement .tasks/07-input-selection.md: src/engine/input/{pointer,selection,controlgroups}.ts and src/game/ui/commands.ts mapping gestures to Command. Box select, Ctrl+1..9 groups, context right-click, shift waypoints, rally points.",
@@ -20,5 +20,5 @@
     "npm test"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Added src/engine/render/{camera,sprites,world,minimap}.ts, src/engine/input/{pointer,selection,controlgroups}.ts (+ index barrels), src/game/ui/{hud,commands}.ts, and a temporary demo bootstrap in src/main.ts. Render reads world only; input emits Commands via world.submit; a render-side fog map is revealed from local-player vision each frame (sim ECS untouched). Placeholder sprite provider draws faction-coloured circles (units) and squares (buildings) with an 8-dir facing wedge until FEAT-006 art lands; swap via setSpriteProvider. Determinism guard scans all of src/engine, so pointer.ts uses performance.now() (not Date.now). Build green; 192 tests pass (43 new: camera/minimap math + clamping, selection picking, control-group round-trip/prune/double-tap, command mapping). The `World` sim type carries no Fog, so Renderer/Minimap take fog via options rather than reading it off world."
 }
