@@ -2,6 +2,13 @@
   "task_id": "task-red-tide-rts",
   "task_description": "Build a browser-based 2D RTS (Red Tide) inspired by the classic Red Alert feel: two factions (Allies vs Soviets), skirmish vs AI, and 3 campaign missions per faction. TypeScript + Vite + Canvas 2D. All assets original or CC0; no EA copyrighted content.",
   "status": "in_progress",
+  "verification": {
+    "build": "pass",
+    "tests": "pass",
+    "test_quality": "pass",
+    "docker_build": "skipped",
+    "summary": "npm run build green (tsc + vite). npm test: 328 passing across 46 files. npm run genart deterministic (clean tree after regen). Spot-checked e2e.test.ts (full AI-vs-AI skirmish run to decisive winner through the real sim stack) and save.test.ts (300-tick lockstep divergence test on original vs restored world) - both exercise real code paths and would fail if the covered logic regressed. No Dockerfile; docker build not applicable."
+  },
   "feature_order": [
     "FEAT-001",
     "FEAT-002",
