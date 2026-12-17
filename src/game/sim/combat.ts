@@ -77,6 +77,42 @@ export function attackMoveDest(world: World, id: EntityId): Vec2 | undefined {
   return stateMap(world).get(id)?.attackMoveTo;
 }
 
+/**
+ * Serializable view of the per-entity combat state (stance + attack-move goal).
+ * Used by save/load so a saved match resumes with identical firing stances and
+ * in-flight attack-move orders. Only entries differing from the default
+ * ("aggressive", no attack-move) need to round-trip, but we snapshot all live
+ * entries for simplicity; ascending id keeps it deterministic.
+ */
+export interface CombatStateEntry {
+  id: EntityId;
+  stance: Stance;
+  attackMoveTo?: Vec2;
+}
+
+export function snapshotCombatState(world: World): CombatStateEntry[] {
+  const out: CombatStateEntry[] = [];
+  for (const [id, s] of stateMap(world)) {
+    out.push({
+      id,
+      stance: s.stance,
+      attackMoveTo: s.attackMoveTo ? { x: s.attackMoveTo.x, y: s.attackMoveTo.y } : undefined,
+    });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+
+export function restoreCombatState(world: World, entries: CombatStateEntry[]): void {
+  const m = stateMap(world);
+  m.clear();
+  for (const e of entries) {
+    m.set(e.id, {
+      stance: e.stance,
+      attackMoveTo: e.attackMoveTo ? { x: e.attackMoveTo.x, y: e.attackMoveTo.y } : undefined,
+    });
+  }
+}
+
 /** Resolve the weapon def attached to an entity, or undefined. */
 function weaponDefFor(world: World, id: EntityId): WeaponDef | undefined {
   const w = world.ecs.get(id, "weapon");

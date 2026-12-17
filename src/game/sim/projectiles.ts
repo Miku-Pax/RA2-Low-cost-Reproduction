@@ -60,6 +60,34 @@ export function projectiles(world: World): Projectile[] {
   return list;
 }
 
+/**
+ * Maximum number of live projectiles retained. Travelling projectiles are
+ * short-lived (they impact within a few ticks), so this cap is far above any
+ * realistic in-flight count; it bounds memory/CPU if a pathological burst of
+ * fire ever occurs. When exceeded, the OLDEST projectiles are dropped (they are
+ * closest to impact and least important to keep). Determinism is preserved
+ * because the list stays in ascending spawn order and the drop is deterministic.
+ */
+export const MAX_PROJECTILES = 4096;
+
+/** Snapshot the live projectile list for save/load (deep copy, in order). */
+export function snapshotProjectiles(world: World): Projectile[] {
+  return projectiles(world).map((p) => ({
+    ...p,
+    pos: { x: p.pos.x, y: p.pos.y },
+    aim: { x: p.aim.x, y: p.aim.y },
+  }));
+}
+
+/** Replace the live projectile list from a snapshot. */
+export function restoreProjectiles(world: World, list: Projectile[]): void {
+  const live = projectiles(world);
+  live.length = 0;
+  for (const p of list) {
+    live.push({ ...p, pos: { x: p.pos.x, y: p.pos.y }, aim: { x: p.aim.x, y: p.aim.y } });
+  }
+}
+
 export interface SpawnProjectileOptions {
   from: Vec2;
   target: EntityId;
@@ -85,7 +113,14 @@ export function spawnProjectile(world: World, opts: SpawnProjectileOptions): Pro
     attacker: opts.attacker,
     done: false,
   };
-  projectiles(world).push(p);
+  const list = projectiles(world);
+  list.push(p);
+  // Bound the live list: drop the oldest (front) entries if a burst ever blows
+  // past the cap. Oldest projectiles are nearest impact, so losing them is the
+  // least disruptive; this keeps render/step cost bounded in a huge battle.
+  if (list.length > MAX_PROJECTILES) {
+    list.splice(0, list.length - MAX_PROJECTILES);
+  }
   return p;
 }
 

@@ -85,6 +85,28 @@ export function clearRally(world: World, building: EntityId): void {
   rallyMap(world).delete(building);
 }
 
+/** Serializable rally point for save/load (building id + world point). */
+export interface RallyEntry {
+  building: EntityId;
+  to: import("../../engine/types").Vec2;
+}
+
+/** Snapshot all rally points (ascending building id for determinism). */
+export function snapshotRallyPoints(world: World): RallyEntry[] {
+  const out: RallyEntry[] = [];
+  for (const [building, to] of rallyMap(world)) {
+    out.push({ building, to: { x: to.x, y: to.y } });
+  }
+  return out.sort((a, b) => a.building - b.building);
+}
+
+/** Replace all rally points from a snapshot. */
+export function restoreRallyPoints(world: World, entries: RallyEntry[]): void {
+  const m = rallyMap(world);
+  m.clear();
+  for (const e of entries) m.set(e.building, { x: e.to.x, y: e.to.y });
+}
+
 /** Credits charged so far for an in-progress item. */
 export function chargedFor(def: UnitDef | BuildingDef, item: ProductionItem): number {
   if (def.buildTimeMs <= 0) return def.cost;

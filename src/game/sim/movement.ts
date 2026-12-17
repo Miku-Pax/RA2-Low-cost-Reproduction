@@ -48,6 +48,43 @@ function stateMap(world: World): Map<EntityId, MoveState> {
   return m;
 }
 
+/**
+ * Serializable view of per-entity movement bookkeeping (stuck tracking + goal).
+ * Round-tripped by save/load so a saved match resumes with identical re-path
+ * behaviour. Ascending id keeps it deterministic.
+ */
+export interface MoveStateEntry {
+  id: EntityId;
+  lastPos: Vec2;
+  stuckTicks: number;
+  goal?: TileCoord;
+}
+
+export function snapshotMoveState(world: World): MoveStateEntry[] {
+  const out: MoveStateEntry[] = [];
+  for (const [id, s] of stateMap(world)) {
+    out.push({
+      id,
+      lastPos: { x: s.lastPos.x, y: s.lastPos.y },
+      stuckTicks: s.stuckTicks,
+      goal: s.goal ? { tx: s.goal.tx, ty: s.goal.ty } : undefined,
+    });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+
+export function restoreMoveState(world: World, entries: MoveStateEntry[]): void {
+  const m = stateMap(world);
+  m.clear();
+  for (const e of entries) {
+    m.set(e.id, {
+      lastPos: { x: e.lastPos.x, y: e.lastPos.y },
+      stuckTicks: e.stuckTicks,
+      goal: e.goal ? { tx: e.goal.tx, ty: e.goal.ty } : undefined,
+    });
+  }
+}
+
 /** Record the goal tile for an entity so a blocked re-path can aim correctly. */
 export function setMoveGoal(world: World, id: EntityId, goal: TileCoord): void {
   const m = stateMap(world);

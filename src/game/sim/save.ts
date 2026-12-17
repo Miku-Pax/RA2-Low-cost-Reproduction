@@ -2,6 +2,31 @@ import type { Player } from "../../engine/types";
 import { EntityStore, type EcsSnapshot } from "../../engine/ecs";
 import type { Command } from "./commands";
 import { GameWorld } from "./world";
+import {
+  snapshotCombatState,
+  restoreCombatState,
+  type CombatStateEntry,
+} from "./combat";
+import {
+  snapshotMoveState,
+  restoreMoveState,
+  type MoveStateEntry,
+} from "./movement";
+import {
+  snapshotProjectiles,
+  restoreProjectiles,
+  type Projectile,
+} from "./projectiles";
+import {
+  snapshotRallyPoints,
+  restoreRallyPoints,
+  type RallyEntry,
+} from "./production";
+import {
+  snapshotHarvesterScratch,
+  restoreHarvesterScratch,
+  type HarvScratchEntry,
+} from "./harvester";
 
 /**
  * Deterministic save/load. A save captures everything needed to reconstruct an
@@ -19,7 +44,10 @@ export interface SaveGame {
   blob: string;
 }
 
-export const SAVE_VERSION = 1;
+// Bumped to 2 when in-flight order state (combat stance/attack-move, movement
+// goals, live projectiles, rally points) was added to the blob so a mid-match
+// save resumes to a byte-identical deterministic state.
+export const SAVE_VERSION = 2;
 
 interface WorldBlob {
   rngState: number;
@@ -27,6 +55,16 @@ interface WorldBlob {
   ecs: EcsSnapshot;
   resources: number[];
   commands: Command[];
+  /** Per-entity firing stance + active attack-move goal. */
+  combat: CombatStateEntry[];
+  /** Per-entity movement bookkeeping (stuck tracking + goal tile). */
+  movement: MoveStateEntry[];
+  /** Projectiles currently in flight. */
+  projectiles: Projectile[];
+  /** Per-building rally points. */
+  rally: RallyEntry[];
+  /** Per-harvester scratch (current ore tile + evading flag). */
+  harvesters: HarvScratchEntry[];
 }
 
 export function serialize(world: GameWorld): SaveGame {
@@ -36,6 +74,11 @@ export function serialize(world: GameWorld): SaveGame {
     ecs: world.ecs.snapshot(),
     resources: world.map.resourceSnapshot(),
     commands: world.commands.snapshot(),
+    combat: snapshotCombatState(world),
+    movement: snapshotMoveState(world),
+    projectiles: snapshotProjectiles(world),
+    rally: snapshotRallyPoints(world),
+    harvesters: snapshotHarvesterScratch(world),
   };
   return {
     version: SAVE_VERSION,
@@ -65,5 +108,13 @@ export function deserialize(save: SaveGame, map: GameWorld["map"]): GameWorld {
   world.ecs = EntityStore.fromSnapshot(blob.ecs);
   world.map.restoreResources(blob.resources);
   world.commands.restore(blob.commands);
+  // In-flight order state lives in per-world maps outside the ECS; restore it so
+  // the resumed match continues identically (stances, attack-moves, projectiles
+  // mid-air, movement re-path goals and factory rally points).
+  restoreCombatState(world, blob.combat ?? []);
+  restoreMoveState(world, blob.movement ?? []);
+  restoreProjectiles(world, blob.projectiles ?? []);
+  restoreRallyPoints(world, blob.rally ?? []);
+  restoreHarvesterScratch(world, blob.harvesters ?? []);
   return world;
 }

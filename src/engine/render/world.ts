@@ -91,11 +91,18 @@ export class Renderer {
     }
   }
 
-  /** Draw buildings then units, all sorted by ascending world y (painter's). */
+  /**
+   * Draw buildings then units, all sorted by ascending world y (painter's).
+   * Entities outside the viewport (plus a one-tile margin for sprites that
+   * overhang their anchor) are culled so a large battle only pays for what is
+   * on screen.
+   */
   private drawEntities(ctx: CanvasRenderingContext2D, world: World, cam: Camera): void {
+    const view = this.viewBounds(ctx, cam);
     const drawables: Array<{ id: number; y: number }> = [];
     for (const id of world.ecs.query("transform", "selectable")) {
       const tf = world.ecs.get(id, "transform")!;
+      if (!inView(tf.pos, view)) continue;
       drawables.push({ id, y: tf.pos.y });
     }
     drawables.sort((a, b) => a.y - b.y || a.id - b.id);
@@ -103,6 +110,17 @@ export class Renderer {
     for (const d of drawables) {
       this.drawEntity(ctx, world, cam, d.id);
     }
+  }
+
+  /** World-space viewport rectangle expanded by a margin (one tile each side). */
+  private viewBounds(
+    ctx: CanvasRenderingContext2D,
+    cam: Camera,
+  ): { x0: number; y0: number; x1: number; y1: number } {
+    const tl = cam.screenToWorld({ x: 0, y: 0 });
+    const br = cam.screenToWorld({ x: ctx.canvas.width, y: ctx.canvas.height });
+    const m = TILE_SIZE * 2;
+    return { x0: tl.x - m, y0: tl.y - m, x1: br.x + m, y1: br.y + m };
   }
 
   private drawEntity(ctx: CanvasRenderingContext2D, world: World, cam: Camera, id: number): void {
@@ -129,9 +147,11 @@ export class Renderer {
   private drawProjectiles(ctx: CanvasRenderingContext2D, world: World, cam: Camera): void {
     const list = projectiles(world);
     if (list.length === 0) return;
+    const view = this.viewBounds(ctx, cam);
     ctx.fillStyle = "#ffe08a";
     for (const p of list) {
       if (p.done) continue;
+      if (!inView(p.pos, view)) continue; // cull off-screen shots
       const s = cam.worldToScreen(p.pos);
       const r = Math.max(1.5, 2.5 * cam.zoom);
       ctx.beginPath();
@@ -166,10 +186,12 @@ export class Renderer {
 
   /** Selection rings/boxes and health bars for selected entities. */
   private drawOverlays(ctx: CanvasRenderingContext2D, world: World, cam: Camera): void {
+    const view = this.viewBounds(ctx, cam);
     for (const id of world.ecs.query("transform", "selectable")) {
       const sel = world.ecs.get(id, "selectable")!;
       if (!sel.selected) continue;
       const tf = world.ecs.get(id, "transform")!;
+      if (!inView(tf.pos, view)) continue;
       const screen = cam.worldToScreen(tf.pos);
       const r = Math.max(5, sel.radius * cam.zoom) + 2;
 
@@ -193,6 +215,14 @@ export class Renderer {
       }
     }
   }
+}
+
+/** True when a world point lies within an expanded viewport rectangle. */
+function inView(
+  p: Vec2,
+  view: { x0: number; y0: number; x1: number; y1: number },
+): boolean {
+  return p.x >= view.x0 && p.x <= view.x1 && p.y >= view.y0 && p.y <= view.y1;
 }
 
 /** Resolve a drawable entity's def (unit or building) via its kind component. */

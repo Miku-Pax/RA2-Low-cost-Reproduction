@@ -57,6 +57,47 @@ function scratchFor(world: World, id: EntityId): HarvScratch {
   return s;
 }
 
+/**
+ * Serializable view of per-harvester scratch (current ore tile + evading flag).
+ * Round-tripped by save/load so a resumed match keeps harvesters mining the
+ * exact tile they were on; without it a restore re-derives the nearest ore and
+ * can pick a different tile, diverging the deterministic sim. Ascending id.
+ */
+export interface HarvScratchEntry {
+  id: EntityId;
+  oreTile?: TileCoord;
+  evading: boolean;
+}
+
+export function snapshotHarvesterScratch(world: World): HarvScratchEntry[] {
+  const m = SCRATCH.get(world);
+  if (!m) return [];
+  const out: HarvScratchEntry[] = [];
+  for (const [id, s] of m) {
+    out.push({
+      id,
+      oreTile: s.oreTile ? { tx: s.oreTile.tx, ty: s.oreTile.ty } : undefined,
+      evading: s.evading,
+    });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+
+export function restoreHarvesterScratch(world: World, entries: HarvScratchEntry[]): void {
+  let m = SCRATCH.get(world);
+  if (!m) {
+    m = new Map();
+    SCRATCH.set(world, m);
+  }
+  m.clear();
+  for (const e of entries) {
+    m.set(e.id, {
+      oreTile: e.oreTile ? { tx: e.oreTile.tx, ty: e.oreTile.ty } : undefined,
+      evading: e.evading,
+    });
+  }
+}
+
 function setState(world: World, id: EntityId, state: HarvState): void {
   const h = world.ecs.get(id, "harvester");
   if (h) h.state = state;

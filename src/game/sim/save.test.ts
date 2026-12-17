@@ -3,6 +3,11 @@ import type { Player } from "../../engine/types";
 import { TileMap } from "../../engine/map/tilemap";
 import { GameWorld } from "./world";
 import { deserialize, serialize, SAVE_VERSION } from "./save";
+import { createSkirmish } from "../modes/skirmish";
+import { createSim } from "./step";
+import { MAPS } from "../data/maps";
+import { snapshotProjectiles } from "./projectiles";
+import { snapshotCombatState } from "./combat";
 
 function makePlayers(): Player[] {
   return [
@@ -86,5 +91,67 @@ describe("save/load round-trip", () => {
     const world = new GameWorld({ seed: 1, map: makeMap(), players: makePlayers() });
     const save = serialize(world);
     expect(() => deserialize({ ...save, version: 999 }, makeMap())).toThrow();
+  });
+});
+
+/**
+ * End-to-end mid-match save/load: run a real skirmish partway (so combat,
+ * movement, projectiles, stances and rally points are all live), save it,
+ * deserialize into a fresh world, then step BOTH the original and the restored
+ * world forward the same number of ticks. If the restore captured all in-flight
+ * order state, the two worlds stay byte-for-byte identical, proving the resume
+ * is deterministic (not just the ECS snapshot but the whole simulation).
+ */
+describe("save/load resumes a skirmish identically", () => {
+  /** A comparable, order-independent view of the whole sim state. */
+  function worldState(world: GameWorld) {
+    return {
+      tick: world.tick,
+      rng: world.rng.getState(),
+      players: world.players.map((p) => ({ ...p, power: { ...p.power } })),
+      ecs: world.ecs.snapshot(),
+      resources: world.map.resourceSnapshot(),
+      combat: snapshotCombatState(world),
+      projectiles: snapshotProjectiles(world),
+    };
+  }
+
+  it("a mid-match save resumes to an identical deterministic state", () => {
+    const config = {
+      map: MAPS[0].file,
+      seed: 90125,
+      startingCredits: 5000,
+      players: [
+        { kind: "ai" as const, faction: "allies" as const, difficulty: "hard" as const, teamId: 0 },
+        { kind: "ai" as const, faction: "soviets" as const, difficulty: "normal" as const, teamId: 1 },
+      ],
+    };
+
+    // Run far enough that units are moving, firing, and projectiles are mid-air.
+    const original = createSkirmish(config);
+    for (let i = 0; i < 2400; i++) original.step();
+
+    // There should be real in-flight state to round-trip at this point.
+    expect(original.world.ecs.query("transform").length).toBeGreaterThan(5);
+
+    const save = serialize(original.world);
+    expect(save.version).toBe(SAVE_VERSION);
+
+    // Rebuild a fresh map from the same file (terrain is not stored in the save)
+    // and deserialize the world into it.
+    const restoredWorld = deserialize(save, TileMap.fromFile(config.map));
+    const restoredSim = createSim(restoredWorld);
+
+    // Immediately after restore the two worlds must be identical.
+    expect(worldState(restoredWorld)).toEqual(worldState(original.world));
+
+    // Step both forward WITHOUT any new commands (pure sim). They must stay in
+    // lockstep, which is only possible if every piece of in-flight order state
+    // (stances, attack-move goals, projectiles, move goals) was restored.
+    for (let i = 0; i < 300; i++) {
+      original.sim.step();
+      restoredSim.step();
+    }
+    expect(worldState(restoredWorld)).toEqual(worldState(original.world));
   });
 });

@@ -29,7 +29,7 @@
 
 import { FIXED_STEP_MS, type EntityId } from "../../engine/types";
 import type { Command } from "../sim/commands";
-import { grantCredits, canAfford } from "../sim/economy";
+import { grantCredits } from "../sim/economy";
 import { canPlaceBuilding } from "../sim/production";
 import type { World } from "../sim/world";
 import {
@@ -48,6 +48,7 @@ import {
 import { createScoutMemory, planScout, type ScoutMemory } from "./scout";
 import {
   findPlacement,
+  myHarvesters,
   myMcvs,
   myYard,
   ownedBuildingDefs,
@@ -107,11 +108,20 @@ class SkirmishAi implements AiController {
       }
     }
 
-    // 2. Scripted build-order spine.
-    cmds.push(...this.planBuildOrder(world, faction));
-
-    // 3. Economy management.
+    // 2. Economy management (runs BEFORE the build-order spine so the AI always
+    //    funds income first). Buildings now cost credits when placed (see
+    //    sim/step.ts), so this ordering ensures a bootstrap harvester is queued
+    //    as soon as a refinery + war factory exist, before the spine competes
+    //    for the same credits.
     cmds.push(...planEconomy(world, this.playerId, faction, this.cfg));
+
+    // 3. Scripted build-order spine. Placement is gated on a spending reserve
+    //    (see planBuildOrder) so the AI never drains its treasury to zero: unit
+    //    and harvester production is charged as a per-tick drip, and with no
+    //    cash left that drip stalls, which previously deadlocked the economy
+    //    (spine built, 0 credits, harvester queued but unable to complete, no
+    //    income ever). Keeping a reserve lets queued production keep flowing.
+    cmds.push(...this.planBuildOrder(world, faction));
 
     // 4. Scouting.
     cmds.push(...planScout(world, this.playerId, this.scout));
@@ -125,6 +135,19 @@ class SkirmishAi implements AiController {
   }
 
   /**
+   * Credits the AI keeps in reserve before placing a non-essential building, so
+   * queued unit/harvester production (charged as a per-tick drip) is never
+   * starved. Essential early-economy buildings (power, refinery, war factory)
+   * are exempt because the AI must reach a harvester to have any income at all.
+   */
+  private spendReserve(world: World): number {
+    // No reserve until the first harvester exists: the AI needs to spend down to
+    // build the minimal economy spine. Once income flows, hold a buffer so the
+    // production drip keeps completing.
+    return myHarvesters(world, this.playerId).length > 0 ? SPEND_RESERVE : 0;
+  }
+
+  /**
    * Build the first entry in the faction build order that we do not yet own and
    * whose prerequisites are satisfied, if affordable and placeable. One
    * structure per active think keeps spending paced. The self-imposed
@@ -132,6 +155,8 @@ class SkirmishAi implements AiController {
    */
   private planBuildOrder(world: World, faction: "allies" | "soviets"): Command[] {
     const owned = ownedBuildingDefs(world, this.playerId);
+    const reserve = this.spendReserve(world);
+    const credits = world.players[this.playerId]?.credits ?? 0;
     for (const defId of buildOrderFor(faction)) {
       // power-plant may legitimately repeat in the order; economy.ts handles
       // reactive extra power, so here we only build a listed entry we lack.
@@ -144,7 +169,12 @@ class SkirmishAi implements AiController {
       if (defId === "power-plant" && countOf(world, this.playerId, "power-plant") >= 1) {
         continue;
       }
-      if (!canAfford(world, this.playerId, def.cost)) return [];
+      // Essential early-economy buildings are exempt from the spending reserve
+      // so the AI can bootstrap income; everything else must leave the reserve
+      // intact so queued unit production keeps dripping to completion.
+      const exempt = ESSENTIAL_SPINE.has(defId);
+      const needed = def.cost + (exempt ? 0 : reserve);
+      if (credits < needed) return [];
       const at = findPlacement(world, this.playerId, defId, canPlaceBuilding);
       if (!at) continue;
       return [{ t: "placeBuilding", playerId: this.playerId, defId, at }];
@@ -152,6 +182,20 @@ class SkirmishAi implements AiController {
     return [];
   }
 }
+
+/**
+ * Credits the AI keeps uncommitted (when it already has income) before placing
+ * a non-essential building, so the per-tick production drip for queued units
+ * and harvesters never stalls on an empty treasury.
+ */
+const SPEND_RESERVE = 1600;
+
+/**
+ * Early-economy buildings exempt from {@link SPEND_RESERVE}: the AI must be able
+ * to spend down to reach a harvester (its only income source) before the
+ * reserve applies.
+ */
+const ESSENTIAL_SPINE = new Set<string>(["power-plant", "ore-refinery", "war-factory"]);
 
 function countOf(world: World, playerId: number, defId: string): number {
   let n = 0;
@@ -209,6 +253,12 @@ export function spawnStartingLoadout(opts: SpawnLoadoutOptions): EntityId[] {
   // Starting MCV (base-crawler) on the anchor tile.
   const mcv = spawnUnitEntity(world, playerId, "base-crawler", at);
   if (mcv) spawned.push(mcv);
+
+  // Starting harvester so the economy can bootstrap (matches the faction
+  // starting loadout; buildings cost credits, so income must start on day one).
+  const harvId = player.faction === "allies" ? "allies-warp-harvester" : "soviets-ore-crawler";
+  const harv = spawnUnitEntity(world, playerId, harvId, { tx: at.tx - 1, ty: at.ty + 2 });
+  if (harv) spawned.push(harv);
 
   // Two starting infantry just below the MCV, from faction data.
   const infId = player.faction === "allies" ? "allies-rifleman" : "soviets-trooper";

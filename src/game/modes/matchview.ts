@@ -18,7 +18,7 @@ import {
 import { ControlGroups, isGroupSlot } from "../../engine/input/controlgroups";
 import { Hud } from "../ui/hud";
 import { contextCommand, attackMoveCommand, stopCommand, rallyCommand } from "../ui/commands";
-import { placeBuilding } from "../sim/production";
+import { canPlaceBuilding } from "../sim/production";
 import { getBuilding, getUnit } from "../data";
 import type { GameWorld } from "../sim/world";
 import type { TileMap } from "../../engine/map/tilemap";
@@ -427,11 +427,17 @@ export class MatchView {
       break;
     }
     if (!yardTile) return;
+    // Find the first legal tile near the yard and submit a placeBuilding
+    // command (the sim charges the cost and applies it next tick, keeping all
+    // intent Command-driven per golden rule 2).
     for (let r = 2; r <= 12; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           const at = { tx: yardTile.tx + dx, ty: yardTile.ty + dy };
-          if (placeBuilding(world, this.localPlayerId, defId, at)) return;
+          if (canPlaceBuilding(world, this.localPlayerId, defId, at)) {
+            world.submit({ t: "placeBuilding", playerId: this.localPlayerId, defId, at });
+            return;
+          }
         }
       }
     }

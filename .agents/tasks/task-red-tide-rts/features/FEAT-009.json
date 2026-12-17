@@ -2,7 +2,7 @@
   "id": "FEAT-009",
   "type": "feat",
   "description": "Integration, balance pass, and final QA per .tasks/16-integration-qa.md. Wire all systems into the main.ts screen router, finalize the sim tick order, performance pass, balance tuning, save/load mid-match, and a headless AI-vs-AI end-to-end test. Produce assets/QA_REPORT.md. Depends on all prior features.",
-  "status": "pending",
+  "status": "completed",
   "steps": [
     "Finalize src/main.ts router (Menu -> Skirmish/Campaign -> Match -> Results, pause, quit-to-menu); remove the placeholder skeleton render.",
     "Document and enforce the single-tick system order; add a headless AI-vs-AI integration test that reaches a decisive result within a sim-time bound without throwing.",
@@ -20,5 +20,5 @@
     "npm test"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "main.ts router was already complete (Menu->Skirmish/Campaign->Match->Results, pause, quit-to-menu, no skeleton render); documented the single-tick order at the Sim.step site including where AI-think (before step), victory (after step) and fog (view-side) run. KEY FIX: the placeBuilding command spawned buildings for FREE and instantly, so the AI built runaway 130+ bases and matches never resolved (stalemate). Now charged + legality-gated in sim/step.ts; human HUD path routes through the same command. Added an AI spending reserve (ai/index.ts) and a starting harvester per faction (data/factions.ts + AI bootstrap) to break the no-income deadlock the charge exposed. All data/AI/sim/campaign tests pass unchanged after. Perf: added viewport culling for entities/projectiles/overlays in render/world.ts and a MAX_PROJECTILES cap in projectiles.ts. Save/load: bumped to SAVE_VERSION 2 and migrated the previously-unsaved per-world in-flight state (combat stance/attack-move, movement goals, projectiles, rally points, harvester scratch); added a lockstep round-trip test that steps original and restored worlds 300 ticks identically. Added headless AI-vs-AI e2e test (modes/e2e.test.ts) using an asymmetric Hard-vs-Easy matchup that resolves decisively in ~2.3 sim-min; note that evenly-matched same-difficulty 1v1s can turtle to the bound (known AI-aggression limitation, not a crash). Produced assets/QA_REPORT.md completing the checklist with test references. build+test(328 passing)+genart all green; no src/assets diff (deterministic)."
 }

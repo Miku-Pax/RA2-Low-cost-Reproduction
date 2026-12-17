@@ -3,13 +3,14 @@ import { createPathfinder, type Pathfinder } from "../../engine/pathfinding";
 import type { Domain } from "../../engine/map/terrain";
 import type { Command } from "./commands";
 import type { World, GameWorld } from "./world";
-import { stepEconomy, brownoutFactor } from "./economy";
+import { stepEconomy, brownoutFactor, canAfford, spendCredits } from "./economy";
 import { stepHarvesters } from "./harvester";
 import {
   stepProduction,
   queueProduction,
   cancelProduction,
   placeBuilding,
+  canPlaceBuilding,
   setRallyPoint,
 } from "./production";
 import { stepRepair, sellBuilding, toggleRepair } from "./repair";
@@ -23,8 +24,9 @@ import { processDeaths } from "./death";
 /**
  * Deterministic simulation tick.
  *
- * The phase order is fixed and documented here because later features (AI, game
- * modes) step the sim through this single entry point:
+ * SINGLE SOURCE OF TRUTH for the per-tick phase order. Every game mode (skirmish
+ * and campaign) advances the world through this one `step()`, so the order is
+ * fixed here and nowhere else duplicates it:
  *
  *   commands -> production -> movement -> combat -> projectiles -> economy -> death
  *
@@ -40,6 +42,31 @@ import { processDeaths } from "./death";
  *
  * Ore regrowth (map.tickRegrowth) and the tick counter advance last, matching
  * the base `GameWorld.step` contract.
+ *
+ * WHERE THE REST OF THE FRAME RUNS (relative to this step), and why it is NOT
+ * inside `Sim.step`:
+ *
+ *   - AI THINK (throttled): runs in the mode runtime (`SkirmishMatch.step` /
+ *     the campaign MissionRuntime) IMMEDIATELY BEFORE `sim.step()`. Each AI's
+ *     `think(world)` only ever submits `Command`s via `world.submit`; those
+ *     commands are then drained in phase 1 of THIS step. The AI is a pure
+ *     command producer (golden rule 2), so keeping it outside the sim does not
+ *     affect determinism: `think` reads `world.tick` for its own cadence and
+ *     uses no clock/RNG of its own.
+ *   - VICTORY CHECK: runs in the mode runtime IMMEDIATELY AFTER `sim.step()`
+ *     (`evaluateMatch`). It is pure logic over the post-tick world and only sets
+ *     the `Player.defeated` bookkeeping flag, so it reads a fully-resolved tick
+ *     (all deaths already processed in phase 7) and never influences the sim.
+ *   - FOG OF WAR: a VIEW-SIDE concern (golden rule 1: the sim never touches the
+ *     DOM/canvas, and fog is derived from the local viewer's vision). It is
+ *     re-derived each tick by `MatchView.revealFog()` right after `match.step()`
+ *     from unit `vision`; the sim stores no fog. The AI's own fog discipline is
+ *     a separate read-only query (`ai/knowledge.visibleEnemies`) that does not
+ *     mutate anything.
+ *
+ * Net per-frame order driven by the runtime + view:
+ *   AI think (-> submit commands) -> sim.step() [phases 1-7 above]
+ *   -> victory check -> fog reveal (view).
  */
 export class Sim {
   readonly pathfinder: Pathfinder;
@@ -127,9 +154,22 @@ export function applyCommand(world: World, pathfinder: Pathfinder, cmd: Command)
     case "cancelProduction":
       cancelProduction(world, cmd.building, cmd.index);
       break;
-    case "placeBuilding":
-      placeBuilding(world, cmd.playerId, cmd.defId, cmd.at);
+    case "placeBuilding": {
+      // Buildings are placed directly (instant) by both the human HUD and the
+      // AI, but the player is CHARGED the full cost here so placement is bounded
+      // by the economy exactly like unit production. Reject (no-op) if the tile
+      // is illegal or the player cannot afford it, so neither side can spam free
+      // structures (previously the command spawned buildings for free, which let
+      // the AI place hundreds of them). Check legality before spending so a bad
+      // tile never burns credits.
+      const bdef = getBuilding(cmd.defId);
+      if (!bdef) break;
+      if (!canAfford(world, cmd.playerId, bdef.cost)) break;
+      if (!canPlaceBuilding(world, cmd.playerId, cmd.defId, cmd.at)) break;
+      const placedId = placeBuilding(world, cmd.playerId, cmd.defId, cmd.at);
+      if (placedId !== 0) spendCredits(world, cmd.playerId, bdef.cost);
       break;
+    }
     case "deploy":
       deployUnit(world, cmd.unit);
       break;
