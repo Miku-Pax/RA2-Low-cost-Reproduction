@@ -2,7 +2,7 @@
   "id": "FEAT-007",
   "type": "feat",
   "description": "Skirmish mode, maps, and win/lose per .tasks/13-skirmish-and-maps.md: main menu -> setup (faction/difficulty/map/credits) -> match -> victory/defeat -> menu, plus >=4 balanced maps including one with naval water lanes. Depends on FEAT-001..006.",
-  "status": "pending",
+  "status": "completed",
   "steps": [
     "Implement src/game/modes/{skirmish,victory}.ts: match bootstrap, start locations (MCV + starter units), attach AI, victory conditions.",
     "Implement src/game/ui/menu.ts: main menu + skirmish setup + results, wired into the src/main.ts screen router.",
@@ -19,5 +19,5 @@
     "npm test"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Added src/game/modes/{victory,skirmish,matchview,mapcheck}.ts, src/game/ui/menu.ts, a map registry src/game/data/maps/index.ts, and 4 generated maps (tectonic-duel, tidal-divide[naval], serpent-pass, quartet-basin[4p]) authored deterministically by src/tools/maps/generate.ts. Rewrote src/main.ts as a Menu->Setup->Match->Results router; the FEAT-004 demo render/input/HUD/minimap/audio wiring now lives in MatchView (SkirmishMatch-driven, fixed-step accumulator). Victory rule = no buildings AND no MCV; matchOver fires once. Tests: victory.test, maps.test (connectivity+ore+naval), menu.test (pure helpers), skirmish.test (bootstrap+resolution). Build + 258 tests green (was 230). Note: duel-crossing.json left out of the new MAPS registry because its spawns sit on ore corners (no 3x3 base pad) and its center is rock; it is still used by format.test.ts via direct import. Observed: AI over-builds structures (pre-existing FEAT-005 behavior) so AI-vs-AI matches can take long to fully wipe the last 1-2 enemy buildings, but the destroy-all-structures win path is covered by skirmish resolution tests and a real match resolves once the loser is eliminated."
 }
