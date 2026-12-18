@@ -282,8 +282,12 @@ export class Hud {
     styleButton(b);
     b.style.position = "relative";
     b.style.overflow = "hidden";
-    b.style.whiteSpace = "pre-line";
+    // Tall enough for a two-line (wrapped) name plus the cost/status line so
+    // long names like "Advanced Power Plant" are never clipped in the 2-col grid.
+    b.style.minHeight = "46px";
+    b.style.padding = "4px 4px";
     b.style.fontSize = "11px";
+    b.style.lineHeight = "1.1";
 
     // Progress fill (left-to-right) painted behind the label while building.
     if (progress !== undefined) {
@@ -294,15 +298,29 @@ export class Hud {
       b.appendChild(fill);
     }
 
+    // Two stacked lines: the full name (wraps / shrinks to fit) and a status
+    // line that always shows the price, build %, or a bold READY prompt.
     const label = this.el("div");
-    label.style.cssText = "position:relative;pointer-events:none;";
+    label.style.cssText =
+      "position:relative;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;height:100%;";
+
+    const nameEl = this.el("div");
+    nameEl.textContent = name;
+    nameEl.style.cssText =
+      "font-size:10px;line-height:1.1;text-align:center;white-space:normal;overflow-wrap:anywhere;word-break:break-word;";
+
+    const statusEl = this.el("div");
     if (ready) {
-      label.textContent = `${name}\nReady`;
+      statusEl.textContent = "READY \u25B6";
+      statusEl.style.cssText = "font-size:11px;font-weight:bold;color:#ffd54a;letter-spacing:0.5px;";
     } else if (progress !== undefined) {
-      label.textContent = `${name}\n${Math.round(progress * 100)}%`;
+      statusEl.textContent = `${Math.round(progress * 100)}%`;
+      statusEl.style.cssText = "font-size:11px;opacity:0.9;";
     } else {
-      label.textContent = `${name}\n$${cost}`;
+      statusEl.textContent = `$${cost}`;
+      statusEl.style.cssText = "font-size:11px;opacity:0.85;";
     }
+    label.append(nameEl, statusEl);
     b.appendChild(label);
 
     if (ready) {

@@ -15,6 +15,14 @@ import type { SkirmishConfig, SkirmishPlayerConfig } from "../modes/skirmish";
  * headlessly; the DOM class is a thin renderer over them.
  */
 
+/**
+ * Displayed build version and last-updated date, shown in the main-menu corner.
+ * Keep these two constants as the single source of truth so a release only
+ * needs to touch this one spot.
+ */
+export const GAME_VERSION = "v0.2.0";
+export const LAST_UPDATED = "2026-12-18";
+
 export const DIFFICULTIES: Difficulty[] = ["easy", "normal", "hard"];
 
 /** Selectable starting-credit presets for the setup screen. */
@@ -147,6 +155,33 @@ export class Menu {
     panel.appendChild(this.bigButton("Campaign", () => this.callbacks.onCampaign?.()));
     panel.appendChild(this.bigButton("Skirmish", () => this.showSetup()));
     this.root.appendChild(panel);
+    this.root.appendChild(this.versionBadge());
+  }
+
+  /** Small, unobtrusive version + updated-date badge pinned to the bottom-right. */
+  private versionBadge(): HTMLElement {
+    const badge = this.doc.createElement("div");
+    badge.className = "rt-menu-version";
+    badge.style.cssText = [
+      "position:absolute",
+      "right:12px",
+      "bottom:10px",
+      "display:flex",
+      "flex-direction:column",
+      "align-items:flex-end",
+      "gap:1px",
+      "font-size:11px",
+      "line-height:1.3",
+      "opacity:0.5",
+      "letter-spacing:0.5px",
+      "pointer-events:none",
+    ].join(";");
+    const version = this.doc.createElement("div");
+    version.textContent = GAME_VERSION;
+    const updated = this.doc.createElement("div");
+    updated.textContent = `Updated ${LAST_UPDATED}`;
+    badge.append(version, updated);
+    return badge;
   }
 
   private renderSetup(): void {

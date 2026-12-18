@@ -6,6 +6,8 @@ import {
   formatDuration,
   STARTING_CREDIT_OPTIONS,
   DIFFICULTIES,
+  GAME_VERSION,
+  LAST_UPDATED,
 } from "./menu";
 import { MAPS } from "../data/maps";
 
@@ -46,6 +48,11 @@ describe("menu pure helpers", () => {
     const cfg = buildSkirmishConfig(setup, 7);
     expect(cfg.players[0].faction).toBe("soviets");
     expect(cfg.players[1].difficulty).toBe("hard");
+  });
+
+  it("exposes a version and update date in the expected display format", () => {
+    expect(GAME_VERSION).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(LAST_UPDATED).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it("formats durations as m:ss", () => {
