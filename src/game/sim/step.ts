@@ -11,6 +11,7 @@ import {
   cancelProduction,
   placeBuilding,
   canPlaceBuilding,
+  prereqsMet,
   setRallyPoint,
 } from "./production";
 import { stepRepair, sellBuilding, toggleRepair } from "./repair";
@@ -164,6 +165,9 @@ export function applyCommand(world: World, pathfinder: Pathfinder, cmd: Command)
       // tile never burns credits.
       const bdef = getBuilding(cmd.defId);
       if (!bdef) break;
+      // Prerequisites are enforced here so the HUD gating and the sim agree and
+      // neither the human nor the AI can skip the tech tree.
+      if (!prereqsMet(world, cmd.playerId, cmd.defId)) break;
       if (!canAfford(world, cmd.playerId, bdef.cost)) break;
       if (!canPlaceBuilding(world, cmd.playerId, cmd.defId, cmd.at)) break;
       const placedId = placeBuilding(world, cmd.playerId, cmd.defId, cmd.at);

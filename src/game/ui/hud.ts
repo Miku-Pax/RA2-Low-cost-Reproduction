@@ -3,6 +3,7 @@ import type { World } from "../../game/sim/world";
 import { getBuilding, getUnit, buildingsForFaction, unitsForFaction } from "../../game/data";
 import type { BuildingDef, ProducibleKind, UnitDef } from "../../game/data/schema";
 import { isBrownout } from "../../game/sim/economy";
+import { buildability } from "../../game/sim/production";
 
 /**
  * DOM overlay HUD (golden rule 1: separate from the canvas, reads world only and
@@ -222,16 +223,26 @@ export class Hud {
     this.powerFillEl.style.background = isBrownout(player) ? "#d04040" : "#4caf50";
     this.powerTextEl.textContent = `Power ${produced} / ${consumed}`;
 
-    this.renderPalette(player.faction);
+    this.renderPalette(world, playerId, player.faction);
     this.renderQueue(world, selection);
     this.renderSelection(world, selection);
   }
 
-  private renderPalette(faction: World["players"][number]["faction"]): void {
+  private renderPalette(
+    world: World,
+    playerId: number,
+    faction: World["players"][number]["faction"],
+  ): void {
     this.paletteEl.replaceChildren();
     if (this.activeTab === "buildings") {
       for (const def of buildingsForFaction(faction)) {
-        this.paletteEl.appendChild(this.paletteButton(def.id, def.name, def.cost));
+        // Buildings are gated by the shared buildability check so a button is
+        // only live when the build would actually succeed; otherwise it greys
+        // out and its tooltip explains why (prereq / funds / space / no yard).
+        const verdict = buildability(world, playerId, def.id);
+        this.paletteEl.appendChild(
+          this.paletteButton(def.id, def.name, def.cost, verdict.ok, verdict.message),
+        );
       }
       return;
     }
@@ -239,17 +250,32 @@ export class Hud {
     if (!tab) return;
     for (const def of unitsForFaction(faction)) {
       if (def.role !== tab.role) continue;
-      this.paletteEl.appendChild(this.paletteButton(def.id, def.name, def.cost));
+      this.paletteEl.appendChild(this.paletteButton(def.id, def.name, def.cost, true));
     }
   }
 
-  private paletteButton(defId: string, name: string, cost: number): HTMLButtonElement {
+  private paletteButton(
+    defId: string,
+    name: string,
+    cost: number,
+    enabled = true,
+    disabledReason?: string,
+  ): HTMLButtonElement {
     const b = this.el("button") as HTMLButtonElement;
     b.textContent = `${name}\n$${cost}`;
     styleButton(b);
     b.style.whiteSpace = "pre-line";
     b.style.fontSize = "11px";
-    b.title = defId;
+    if (enabled) {
+      b.title = defId;
+      b.style.opacity = "1";
+    } else {
+      // Grey out and explain, but keep it clickable so the click handler can
+      // still raise a transient alert with the reason (never a dead button).
+      b.title = disabledReason ?? "Unavailable";
+      b.style.opacity = "0.45";
+      b.style.borderColor = "#555";
+    }
     b.addEventListener("click", () => this.callbacks.onBuild?.(defId));
     return b;
   }
