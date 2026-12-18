@@ -48,6 +48,16 @@ export interface TileDrawOptions {
   h: number;
 }
 
+/** A resolved icon frame for a HUD thumbnail: the atlas image + source rect. */
+export interface IconFrameSource {
+  image: CanvasImageSource;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  ready: boolean;
+}
+
 /** Something that can draw a resolved sprite onto a 2D context. */
 export interface SpriteProvider {
   draw(ctx: CanvasRenderingContext2D, opts: SpriteDrawOptions): void;
@@ -60,6 +70,17 @@ export interface SpriteProvider {
    * leave it a no-op.
    */
   drawTile(ctx: CanvasRenderingContext2D, opts: TileDrawOptions): void;
+  /**
+   * Optional (additive): resolve a sprite key to its icon frame (facing 0 for
+   * directional sprites) for a DOM HUD thumbnail. Returns `undefined` when the
+   * key is unknown. The placeholder provider omits this.
+   */
+  iconFrame?(key: string): IconFrameSource | undefined;
+  /**
+   * Optional (additive): register a callback fired when an atlas image finishes
+   * decoding, so a HUD can repaint icons that began as placeholders.
+   */
+  onReady?(cb: () => void): void;
 }
 
 /** Kind of sprite a key refers to, derived from its `<kind>/...` prefix. */

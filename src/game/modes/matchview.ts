@@ -132,6 +132,7 @@ export class MatchView {
 
     this.hud = new Hud();
     this.hud.mount(host);
+    this.wireHudIcons();
     this.minimapCanvas = document.createElement("canvas");
     this.minimapCanvas.width = 200;
     this.minimapCanvas.height = 200;
@@ -496,6 +497,23 @@ export class MatchView {
     this.lastIdleFocus = next;
     this.selection.set([next]);
     this.centerOnEntities([next]);
+  }
+
+  /**
+   * Feed the build-palette thumbnails from the active sprite provider. The
+   * atlas provider resolves a sprite key (facing 0 for directional units) to
+   * an atlas image + source rect; the HUD blits it into a small canvas. We also
+   * repaint when an atlas image finishes decoding so icons fill in once ready.
+   * All reads only (golden rule 1); no sim access.
+   */
+  private wireHudIcons(): void {
+    const provider = getSpriteProvider();
+    if (typeof provider.iconFrame !== "function") return;
+    const resolve = provider.iconFrame.bind(provider);
+    this.hud.setIconResolver((spriteKey) => resolve(spriteKey));
+    if (typeof provider.onReady === "function") {
+      provider.onReady(() => this.hud.paintPaletteIcons());
+    }
   }
 
   private wireHud(): void {

@@ -12,9 +12,9 @@
  * world only).
  */
 
-import type { AtlasFrameMap, AtlasSprite } from "./atlas";
+import type { AtlasFrame, AtlasFrameMap, AtlasSprite } from "./atlas";
 import { frameForFacing } from "./atlas";
-import type { SpriteDrawOptions, SpriteProvider, TileDrawOptions } from "./sprites";
+import type { IconFrameSource, SpriteDrawOptions, SpriteProvider, TileDrawOptions } from "./sprites";
 
 /** An atlas image + its frame map + decode state. */
 interface LoadedAtlas {
@@ -101,6 +101,35 @@ export class AtlasProvider implements SpriteProvider {
       opts.w,
       opts.h,
     );
+  }
+
+  /**
+   * Resolve a sprite key to its icon frame (facing 0 for directional sprites)
+   * plus the owning atlas image and decode state. Additive capability used by
+   * the DOM HUD to blit a small build-palette thumbnail; it never touches the
+   * sim and leaves {@link draw}/{@link has}/{@link drawTile} unchanged. Returns
+   * `undefined` for an unknown key; `ready` is false until the image decodes so
+   * the caller can show a placeholder and repaint later.
+   */
+  iconFrame(key: string): IconFrameSource | undefined {
+    const atlas = this.index.get(key);
+    if (!atlas) return undefined;
+    const sprite = atlas.map.sprites[key];
+    if (!sprite || sprite.frames.length === 0) return undefined;
+    const f: AtlasFrame = sprite.frames[0];
+    return { image: atlas.image, sx: f.x, sy: f.y, sw: f.w, sh: f.h, ready: atlas.ready };
+  }
+
+  /** Register a callback fired whenever one of the atlas images finishes decoding. */
+  onReady(cb: () => void): void {
+    for (const atlas of this.atlases) {
+      if (atlas.ready) continue;
+      const prev = atlas.image.onload;
+      atlas.image.onload = (ev) => {
+        if (typeof prev === "function") prev.call(atlas.image, ev);
+        cb();
+      };
+    }
   }
 
   /** A simple coloured marker shown before the atlas image finishes decoding. */
