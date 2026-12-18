@@ -13,7 +13,10 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  # Cancel an in-progress deploy when a newer push to main starts one, so the
+  # live site always reflects the most recent commit's build rather than a
+  # queued/older run finishing last.
+  cancel-in-progress: true
 
 jobs:
   build:
