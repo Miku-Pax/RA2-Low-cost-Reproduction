@@ -36,11 +36,51 @@ export interface SpriteDrawOptions {
   radius: number;
 }
 
+/** A top-left-anchored tile blit request (terrain). */
+export interface TileDrawOptions {
+  /** Atlas key, e.g. "terrain/grass". */
+  key: string;
+  /** Top-left destination corner in screen (canvas) pixels. */
+  x: number;
+  y: number;
+  /** Destination width/height in screen pixels (tile size * zoom). */
+  w: number;
+  h: number;
+}
+
+/** A resolved icon frame for a HUD thumbnail: the atlas image + source rect. */
+export interface IconFrameSource {
+  image: CanvasImageSource;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  ready: boolean;
+}
+
 /** Something that can draw a resolved sprite onto a 2D context. */
 export interface SpriteProvider {
   draw(ctx: CanvasRenderingContext2D, opts: SpriteDrawOptions): void;
   /** True once the provider can resolve `key` (real atlases may lazy-load). */
   has(key: string): boolean;
+  /**
+   * Blit a single non-directional frame top-left anchored and scaled to fill a
+   * destination rect (used for terrain tiles). The renderer only calls this
+   * after {@link has} reports true, so a provider that cannot blit tiles may
+   * leave it a no-op.
+   */
+  drawTile(ctx: CanvasRenderingContext2D, opts: TileDrawOptions): void;
+  /**
+   * Optional (additive): resolve a sprite key to its icon frame (facing 0 for
+   * directional sprites) for a DOM HUD thumbnail. Returns `undefined` when the
+   * key is unknown. The placeholder provider omits this.
+   */
+  iconFrame?(key: string): IconFrameSource | undefined;
+  /**
+   * Optional (additive): register a callback fired when an atlas image finishes
+   * decoding, so a HUD can repaint icons that began as placeholders.
+   */
+  onReady?(cb: () => void): void;
 }
 
 /** Kind of sprite a key refers to, derived from its `<kind>/...` prefix. */
@@ -67,9 +107,17 @@ export function facingToVector(facing: number): { x: number; y: number } {
  * and a role glyph hints at the unit type.
  */
 export class PlaceholderProvider implements SpriteProvider {
-  has(_key: string): boolean {
-    // The placeholder can draw anything: it never fails to resolve a key.
+  has(key: string): boolean {
+    // The placeholder can draw unit/building markers, but it has no terrain
+    // tiles: report false for terrain keys so the renderer keeps its flat-colour
+    // terrain fallback until the real atlas is decoded.
+    if (key.startsWith("terrain/")) return false;
     return true;
+  }
+
+  /** The placeholder has no tile art; terrain uses the flat-colour fallback. */
+  drawTile(_ctx: CanvasRenderingContext2D, _opts: TileDrawOptions): void {
+    // no-op
   }
 
   draw(ctx: CanvasRenderingContext2D, opts: SpriteDrawOptions): void {

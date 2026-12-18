@@ -1,7 +1,7 @@
 {
   "image": "ui.png",
   "width": 256,
-  "height": 32,
+  "height": 64,
   "sprites": {
     "ui/cursor-default": {
       "directional": false,
@@ -58,12 +58,56 @@
         }
       ]
     },
-    "ui/blip": {
+    "ui/panel-corner": {
       "directional": false,
       "frames": [
         {
           "x": 120,
           "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/select-bracket": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 144,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/badge-allies": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 168,
+          "y": 0,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/badge-soviets": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 0,
+          "y": 24,
+          "w": 24,
+          "h": 24
+        }
+      ]
+    },
+    "ui/blip": {
+      "directional": false,
+      "frames": [
+        {
+          "x": 24,
+          "y": 24,
           "w": 24,
           "h": 24
         }

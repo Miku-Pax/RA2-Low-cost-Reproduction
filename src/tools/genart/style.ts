@@ -120,5 +120,57 @@ export function rampForFaction(faction: string): Ramp {
   return NEUTRAL_RAMP;
 }
 
+/**
+ * A faction's full visual language: its body ramp plus the signature accent /
+ * trim / glass colours the generators paint as warm-cool contrast points
+ * (glowing cockpits, red embers, panel seams). See assets/STYLE_GUIDE.md.
+ */
+export interface FactionStyle {
+  /** Logical faction id (`allies`, `soviets`, `neutral`). */
+  faction: string;
+  /** The body material ramp. */
+  ramp: Ramp;
+  /** Primary accent for marks, seams and highlights. */
+  accent: Rgb;
+  /** Secondary trim colour for plating edges / stripes. */
+  trim: Rgb;
+  /** Glowing glass / vent / emitter colour (the warm-cool contrast point). */
+  glass: Rgb;
+}
+
+/** Western Pact: cool steel body, bright cyan glass, pale blue trim. */
+export const ALLIES_STYLE: FactionStyle = {
+  faction: "allies",
+  ramp: ALLIES_RAMP,
+  accent: [96, 196, 240],
+  trim: [150, 196, 232],
+  glass: [128, 224, 255],
+};
+
+/** Red Union: olive/red body, amber embers, rust trim. */
+export const SOVIETS_STYLE: FactionStyle = {
+  faction: "soviets",
+  ramp: SOVIETS_RAMP,
+  accent: [228, 84, 48],
+  trim: [150, 88, 56],
+  glass: [255, 184, 96],
+};
+
+/** Neutral: steel-grey body with a muted amber lamp accent. */
+export const NEUTRAL_STYLE: FactionStyle = {
+  faction: "neutral",
+  ramp: NEUTRAL_RAMP,
+  accent: [196, 200, 188],
+  trim: [120, 124, 114],
+  glass: [206, 196, 150],
+};
+
+/** Select the full {@link FactionStyle} for a faction segment. */
+export function factionStyle(faction: string): FactionStyle {
+  if (faction === "allies") return ALLIES_STYLE;
+  if (faction === "soviets") return SOVIETS_STYLE;
+  return NEUTRAL_STYLE;
+}
+
 /** Light direction: top-left, per the style guide. */
 export const LIGHT: { x: number; y: number } = { x: -0.7071, y: -0.7071 };

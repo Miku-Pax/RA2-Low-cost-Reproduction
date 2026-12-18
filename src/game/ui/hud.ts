@@ -38,6 +38,29 @@ export interface HudCallbacks {
   onMenu?(): void;
 }
 
+/**
+ * A resolved atlas icon frame for a build-palette thumbnail: the decoded atlas
+ * image and the source rectangle (facing 0 for directional unit sprites). The
+ * HUD blits this into a small per-button canvas. `ready` is false until the
+ * atlas image finishes decoding; the HUD shows a neutral placeholder until then
+ * and repaints when the provider signals readiness.
+ */
+export interface IconFrame {
+  image: CanvasImageSource;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  ready: boolean;
+}
+
+/**
+ * Supplies build-palette icons from the generated atlas. Returns `undefined`
+ * when the key is unknown. Decoupled from the renderer internals so the HUD
+ * stays DOM-only; the host (MatchView) wires the atlas provider in.
+ */
+export type IconResolver = (spriteKey: string) => IconFrame | undefined;
+
 type TabId = "buildings" | "infantry" | "vehicles" | "aircraft";
 
 /** A cached build-palette button and the sub-elements {@link Hud} mutates. */
@@ -47,6 +70,12 @@ interface PaletteEntry {
   fill: HTMLElement;
   /** Status line: price or live build %. */
   statusEl: HTMLElement;
+  /** The sprite thumbnail canvas (when the environment supports 2D canvas). */
+  icon?: HTMLCanvasElement;
+  /** Atlas sprite key the icon shows, used to (re)paint when the atlas decodes. */
+  spriteKey?: string;
+  /** True once the icon has been painted from a decoded atlas frame. */
+  iconPainted: boolean;
   /** Signature of the last applied visible state, to skip no-op DOM writes. */
   state: string;
 }
@@ -69,6 +98,8 @@ export class Hud {
   private callbacks: HudCallbacks = {};
   private activeTab: TabId = "buildings";
   private paused = false;
+  /** Optional atlas icon source for build-palette thumbnails (host-wired). */
+  private iconResolver: IconResolver | null = null;
 
   /**
    * Cached palette buttons keyed by defId. Buttons are created ONCE and reused
@@ -175,6 +206,55 @@ export class Hud {
   }
 
   /**
+   * Install the build-palette icon source. Each palette button then shows a
+   * small sprite thumbnail of what it produces. Safe to call before or after
+   * the atlas images decode: {@link paintPaletteIcons} repaints any still-blank
+   * icons, so the host can also call it from the provider's ready callback.
+   */
+  setIconResolver(resolver: IconResolver): void {
+    this.iconResolver = resolver;
+    this.paintPaletteIcons();
+  }
+
+  /**
+   * (Re)paint any palette-button icons whose atlas frame is now decoded. A no-op
+   * when there is no resolver or no canvas support (jsdom-style test env). Call
+   * this when the atlas provider signals an image finished loading so icons that
+   * started as placeholders fill in.
+   */
+  paintPaletteIcons(): void {
+    if (!this.iconResolver) return;
+    for (const entry of this.paletteCache.values()) {
+      if (entry.iconPainted || !entry.icon || !entry.spriteKey) continue;
+      this.paintIcon(entry);
+    }
+  }
+
+  /** Draw one cached button's thumbnail from the atlas; null-safe in tests. */
+  private paintIcon(entry: PaletteEntry): void {
+    const { icon, spriteKey } = entry;
+    if (!icon || !spriteKey || !this.iconResolver) return;
+    const ctx = typeof icon.getContext === "function" ? icon.getContext("2d") : null;
+    if (!ctx) return; // jsdom-like env: no 2D context, keep the placeholder box.
+    const frame = this.iconResolver(spriteKey);
+    if (!frame || !frame.ready) return; // not decoded yet; repaint later.
+    ctx.clearRect(0, 0, icon.width, icon.height);
+    // Fit the source frame into the icon box, centred, preserving aspect.
+    const scale = Math.min(icon.width / frame.sw, icon.height / frame.sh);
+    const dw = frame.sw * scale;
+    const dh = frame.sh * scale;
+    const dx = (icon.width - dw) / 2;
+    const dy = (icon.height - dh) / 2;
+    try {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(frame.image, frame.sx, frame.sy, frame.sw, frame.sh, dx, dy, dw, dh);
+      entry.iconPainted = true;
+    } catch {
+      // A partially-decoded image can throw; leave the placeholder and retry.
+    }
+  }
+
+  /**
    * Raise a transient alert (UX item 10). `kind` de-dupes repeated alerts of
    * the same type (e.g. a stream of `underAttack` events shows one banner). The
    * banner clears automatically `durationMs` after the latest raise, measured
@@ -227,7 +307,11 @@ export class Hud {
       b.textContent = t.label;
       styleButton(b);
       b.style.flex = "1";
-      if (t.id === this.activeTab) b.style.background = "#3a5";
+      if (t.id === this.activeTab) {
+        b.style.background = `linear-gradient(180deg,#8affdf,#2e7c6a)`;
+        b.style.color = "#07140f";
+        b.style.borderColor = SKIN.accent;
+      }
       b.addEventListener("click", () => {
         this.activeTab = t.id;
         this.buildTabs();
@@ -333,9 +417,10 @@ export class Hud {
     styleButton(button);
     button.style.position = "relative";
     button.style.overflow = "hidden";
-    // Tall enough for a two-line (wrapped) name plus the cost/status line so
-    // long names like "Advanced Power Plant" are never clipped in the 2-col grid.
-    button.style.minHeight = "46px";
+    // Tall enough for the sprite thumbnail row plus a wrapped name and the
+    // cost/status line, so long names like "Advanced Power Plant" are not
+    // clipped in the 2-col grid.
+    button.style.minHeight = "62px";
     button.style.padding = "4px 4px";
     button.style.fontSize = "11px";
     button.style.lineHeight = "1.1";
@@ -346,11 +431,16 @@ export class Hud {
       "position:absolute;left:0;top:0;bottom:0;background:rgba(80,160,255,0.45);pointer-events:none;width:0%;display:none;";
     button.appendChild(fill);
 
-    // Two stacked lines: the full name (wraps / shrinks to fit) and a status
-    // line that always shows the price or the live build %.
+    // Content column: sprite thumbnail, then name, then status line.
     const label = this.el("div");
     label.style.cssText =
       "position:relative;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;height:100%;";
+
+    // Sprite thumbnail (a small canvas we blit an atlas frame into). It starts
+    // as a neutral placeholder and is painted once the atlas image decodes.
+    const spriteKey = this.spriteKeyFor(defId);
+    const { host: iconHost, canvas: icon } = this.makeIconHost();
+
     const nameEl = this.el("div");
     nameEl.textContent = name;
     nameEl.style.cssText =
@@ -358,7 +448,7 @@ export class Hud {
     const statusEl = this.el("div");
     statusEl.textContent = `$${cost}`;
     statusEl.style.cssText = "font-size:11px;opacity:0.85;";
-    label.append(nameEl, statusEl);
+    label.append(iconHost, nameEl, statusEl);
     button.appendChild(label);
 
     button.addEventListener("click", () => {
@@ -366,9 +456,49 @@ export class Hud {
       this.callbacks.onBuild?.(defId);
     });
 
-    const entry: PaletteEntry = { button, fill, statusEl, state: "" };
+    const entry: PaletteEntry = {
+      button,
+      fill,
+      statusEl,
+      icon,
+      spriteKey,
+      iconPainted: false,
+      state: "",
+    };
     this.paletteCache.set(defId, entry);
+    // Attempt an immediate paint; harmless (and a no-op) if the atlas or the
+    // 2D context is not yet available.
+    this.paintIcon(entry);
     return entry;
+  }
+
+  /** Resolve the atlas sprite key a palette entry's icon should show. */
+  private spriteKeyFor(defId: string): string | undefined {
+    return getBuilding(defId)?.sprite ?? getUnit(defId)?.sprite;
+  }
+
+  /**
+   * Build the icon slot: a fixed 32x32 placeholder box containing a canvas we
+   * blit an atlas frame into. Null-safe for jsdom-style environments where
+   * `createElement("canvas")` yields a bare element without a real 2D context -
+   * the placeholder box still renders and nothing throws.
+   */
+  private makeIconHost(): { host: HTMLElement; canvas?: HTMLCanvasElement } {
+    const host = this.el("div");
+    host.style.cssText =
+      "position:relative;width:34px;height:34px;flex:0 0 auto;border:1px solid rgba(120,140,160,0.5);" +
+      "background:linear-gradient(145deg,#3a4452,#222a34);border-radius:2px;box-sizing:border-box;";
+    const el = this.doc.createElement("canvas") as HTMLCanvasElement;
+    // Only treat it as a usable canvas when it exposes a 2D context getter.
+    const canvas = typeof el.getContext === "function" ? el : undefined;
+    if (canvas) {
+      canvas.width = 32;
+      canvas.height = 32;
+      canvas.style.cssText =
+        "position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none;";
+      host.appendChild(canvas);
+    }
+    return { host, canvas };
   }
 
   /**
@@ -416,17 +546,17 @@ export class Hud {
       // The building currently under construction: keep its icon live and show
       // it is working (clicking it is a no-op; it auto-lands when ready).
       button.style.opacity = "1";
-      button.style.borderColor = "#3a5";
-      button.style.boxShadow = "";
-      button.style.background = "#263";
+      button.style.borderColor = SKIN.accent;
+      button.style.boxShadow = "inset 0 0 6px rgba(138,255,223,0.35)";
+      button.style.background = `linear-gradient(180deg,#355a52,#1e3b35)`;
       button.style.cursor = "pointer";
       button.disabled = false;
       button.title = "Building...";
     } else if (enabled) {
       button.style.opacity = "1";
-      button.style.borderColor = "#3a5";
-      button.style.boxShadow = "";
-      button.style.background = "#263";
+      button.style.borderColor = SKIN.steelEdge;
+      button.style.boxShadow = "inset 0 1px 0 rgba(255,255,255,0.18),inset 0 -1px 0 rgba(0,0,0,0.35)";
+      button.style.background = `linear-gradient(180deg,${SKIN.steelTop},${SKIN.steelBottom})`;
       button.style.cursor = "pointer";
       button.disabled = false;
       button.title = defId;
@@ -434,8 +564,8 @@ export class Hud {
       // Genuinely disabled: greyed, non-interactive, tooltip explains why. We
       // also set `disabled` so the browser blocks the click entirely.
       button.style.opacity = "0.4";
-      button.style.borderColor = "#555";
-      button.style.background = "#2a2a2a";
+      button.style.borderColor = "#3b434d";
+      button.style.background = `linear-gradient(180deg,#2a313a,#1a2028)`;
       button.style.boxShadow = "";
       button.style.cursor = "not-allowed";
       button.disabled = true;
@@ -506,18 +636,36 @@ export function producesKinds(def: BuildingDef): ProducibleKind[] {
   return def.produces ?? [];
 }
 
+/**
+ * RA2-style sidebar skin palette. These mirror the UI-atlas chrome colours
+ * (steel plate with a single cool accent) so the DOM HUD reads as one piece
+ * with the canvas art. Original colours; no EA assets.
+ */
+const SKIN = {
+  panelTop: "#2b3440",
+  panelBottom: "#141a22",
+  edge: "#5a6a7e",
+  accent: "#8affdf",
+  steelTop: "#6a7686",
+  steelBottom: "#3a4452",
+  steelEdge: "#8a98aa",
+  steelDark: "#222a34",
+  text: "#dce3ea",
+} as const;
+
 function applySidebarStyle(el: HTMLElement): void {
   el.style.cssText = [
     "position:absolute",
     "top:0",
     "right:0",
-    "width:220px",
+    "width:224px",
     "height:100%",
     "box-sizing:border-box",
     "padding:8px",
-    "background:rgba(16,22,24,0.92)",
-    "border-left:2px solid #2a3a3a",
-    "color:#d8d8c8",
+    `background:linear-gradient(180deg,${SKIN.panelTop},${SKIN.panelBottom})`,
+    `border-left:2px solid ${SKIN.edge}`,
+    "box-shadow:inset 2px 0 0 rgba(138,255,223,0.12)",
+    `color:${SKIN.text}`,
     "font-family:Tahoma,Segoe UI,sans-serif",
     "font-size:13px",
     "display:flex",
@@ -530,12 +678,13 @@ function applySidebarStyle(el: HTMLElement): void {
 
 function styleButton(b: HTMLButtonElement): void {
   b.style.cssText = [
-    "background:#263",
-    "color:#e8e8d8",
-    "border:1px solid #3a5",
+    `background:linear-gradient(180deg,${SKIN.steelTop},${SKIN.steelBottom})`,
+    `color:${SKIN.text}`,
+    `border:1px solid ${SKIN.steelEdge}`,
     "border-radius:3px",
     "padding:4px 6px",
     "cursor:pointer",
     "font-family:inherit",
+    "box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),inset 0 -1px 0 rgba(0,0,0,0.35)",
   ].join(";");
 }
