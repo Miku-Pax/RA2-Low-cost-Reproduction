@@ -196,6 +196,112 @@ export function canPlaceBuilding(world: World, playerId: number, defId: string, 
   return false;
 }
 
+/** True if `playerId` owns at least one live building with `defId`. */
+export function playerOwnsBuilding(world: World, playerId: number, defId: string): boolean {
+  for (const e of world.ecs.query("buildingKind", "owner")) {
+    if (world.ecs.get(e, "owner")!.playerId !== playerId) continue;
+    if (world.ecs.get(e, "buildingKind")!.defId === defId) return true;
+  }
+  return false;
+}
+
+/** True if `playerId` owns every prerequisite building for `defId`. */
+export function prereqsMet(world: World, playerId: number, defId: string): boolean {
+  const def = getBuilding(defId);
+  if (!def) return false;
+  return def.prereq.every((p) => playerOwnsBuilding(world, playerId, p));
+}
+
+/**
+ * Search tiles around the player's yard(s) for the first legal placement of
+ * `defId`, mirroring the classic "auto-place near base" behaviour the HUD uses.
+ * Returns the chosen origin tile or `undefined` if no legal tile exists within
+ * the build radius. Deterministic: scans rings outward from each yard center.
+ */
+export function findPlacementTile(
+  world: World,
+  playerId: number,
+  defId: string,
+): TileCoord | undefined {
+  const yards = yardTiles(world, playerId);
+  if (yards.length === 0) return undefined;
+  // Dedupe yard centers so multiple yards do not re-scan the same rings.
+  const centers = new Map<number, TileCoord>();
+  for (const y of yards) centers.set(tileKey(y.tx, y.ty), y);
+  for (let r = 0; r <= BUILD_RADIUS_TILES; r++) {
+    for (const c of centers.values()) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          // Only visit the ring at radius r (skip the already-scanned interior).
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const at = { tx: c.tx + dx, ty: c.ty + dy };
+          if (canPlaceBuilding(world, playerId, defId, at)) return at;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Why a building cannot be built right now (or `null` when it can). This is the
+ * SINGLE source of truth shared by the HUD (to gray out buttons + explain why)
+ * and the sim command (to reject illegal placement), so the two never disagree.
+ */
+export type BuildBlock =
+  | "unknown"
+  | "noYard"
+  | "prereq"
+  | "funds"
+  | "noSpace";
+
+export interface Buildability {
+  ok: boolean;
+  /** Set when `ok` is false. */
+  reason?: BuildBlock;
+  /** Short, player-facing explanation when blocked. */
+  message?: string;
+  /** Unmet prerequisite building names, for a precise prereq message. */
+  missing?: string[];
+}
+
+/**
+ * Evaluate whether `playerId` can build `defId` right now, returning the first
+ * blocking reason with a player-facing message. Checks, in order: definition
+ * exists, the player owns a Construction Yard, prerequisites are met, the cost
+ * is affordable, and a legal placement tile exists near the base.
+ */
+export function buildability(world: World, playerId: number, defId: string): Buildability {
+  const def = getBuilding(defId);
+  if (!def) return { ok: false, reason: "unknown", message: "Unavailable" };
+
+  if (!playerOwnsBuilding(world, playerId, "yard")) {
+    return { ok: false, reason: "noYard", message: "Needs a Construction Yard" };
+  }
+
+  const missingIds = def.prereq.filter((p) => !playerOwnsBuilding(world, playerId, p));
+  if (missingIds.length > 0) {
+    const names = missingIds.map((p) => getBuilding(p)?.name ?? p);
+    return {
+      ok: false,
+      reason: "prereq",
+      message: `Requires ${names.join(", ")}`,
+      missing: names,
+    };
+  }
+
+  const player = world.players[playerId];
+  if (!player || player.credits < def.cost) {
+    return { ok: false, reason: "funds", message: "Insufficient funds" };
+  }
+
+  if (!findPlacementTile(world, playerId, defId)) {
+    return { ok: false, reason: "noSpace", message: "No clear space near base" };
+  }
+
+  return { ok: true };
+}
+
 function tileKey(tx: number, ty: number): number {
   return ty * 100000 + tx;
 }

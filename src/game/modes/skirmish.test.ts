@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createSkirmish, type SkirmishConfig } from "./skirmish";
 import { MAPS } from "../data/maps";
 import { myBuildings } from "../ai/knowledge";
+import { buildability, findPlacementTile } from "../sim/production";
 import type { MatchStatus } from "./victory";
 
 /**
@@ -67,6 +68,21 @@ describe("skirmish bootstrap", () => {
     );
     expect(match.starts).toHaveLength(4);
     expect(match.ais).toHaveLength(3);
+  });
+});
+
+describe("skirmish building placement", () => {
+  it("the human can place a Power Plant near its yard and is charged", () => {
+    const match = createSkirmish(config());
+    const pid = match.localPlayerId;
+    const verdict = buildability(match.world, pid, "power-plant");
+    expect(verdict.ok).toBe(true);
+    const at = findPlacementTile(match.world, pid, "power-plant")!;
+    const before = match.world.players[pid].credits;
+    match.world.submit({ t: "placeBuilding", playerId: pid, defId: "power-plant", at });
+    match.step();
+    expect(myBuildings(match.world, pid).some((e) => match.world.ecs.get(e, "buildingKind")?.defId === "power-plant")).toBe(true);
+    expect(match.world.players[pid].credits).toBe(before - 800);
   });
 });
 

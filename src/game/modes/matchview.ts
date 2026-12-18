@@ -18,7 +18,7 @@ import {
 import { ControlGroups, isGroupSlot } from "../../engine/input/controlgroups";
 import { Hud } from "../ui/hud";
 import { contextCommand, attackMoveCommand, stopCommand, rallyCommand } from "../ui/commands";
-import { canPlaceBuilding } from "../sim/production";
+import { buildability, findPlacementTile } from "../sim/production";
 import { getBuilding, getUnit } from "../data";
 import type { GameWorld } from "../sim/world";
 import type { TileMap } from "../../engine/map/tilemap";
@@ -419,28 +419,24 @@ export class MatchView {
 
   private tryPlaceBuilding(defId: string): void {
     const world = this.match.world;
-    let yardTile: { tx: number; ty: number } | undefined;
-    for (const id of world.ecs.query("buildingKind", "owner", "transform")) {
-      if (world.ecs.get(id, "owner")!.playerId !== this.localPlayerId) continue;
-      if (world.ecs.get(id, "buildingKind")!.defId !== "yard") continue;
-      yardTile = world.map.worldToTile(world.ecs.get(id, "transform")!.pos);
-      break;
+    const nowMs = world.tick * FIXED_STEP_MS;
+    // One authoritative check (shared with the HUD gating and the sim command)
+    // so a blocked build always tells the player why instead of doing nothing.
+    const verdict = buildability(world, this.localPlayerId, defId);
+    if (!verdict.ok) {
+      this.hud.raiseAlert("build", verdict.message ?? "Cannot build here", nowMs);
+      if (verdict.reason === "funds") this.audioCues.insufficientFunds();
+      return;
     }
-    if (!yardTile) return;
-    // Find the first legal tile near the yard and submit a placeBuilding
-    // command (the sim charges the cost and applies it next tick, keeping all
-    // intent Command-driven per golden rule 2).
-    for (let r = 2; r <= 12; r++) {
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          const at = { tx: yardTile.tx + dx, ty: yardTile.ty + dy };
-          if (canPlaceBuilding(world, this.localPlayerId, defId, at)) {
-            world.submit({ t: "placeBuilding", playerId: this.localPlayerId, defId, at });
-            return;
-          }
-        }
-      }
+    // A legal tile is guaranteed by `buildability`; place there and submit a
+    // placeBuilding command (the sim charges the cost and applies it next tick,
+    // keeping all intent Command-driven per golden rule 2).
+    const at = findPlacementTile(world, this.localPlayerId, defId);
+    if (!at) {
+      this.hud.raiseAlert("build", "No clear space near base", nowMs);
+      return;
     }
+    world.submit({ t: "placeBuilding", playerId: this.localPlayerId, defId, at });
   }
 
   private wireMinimap(): void {
