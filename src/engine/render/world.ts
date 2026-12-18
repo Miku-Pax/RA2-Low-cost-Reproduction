@@ -9,6 +9,7 @@ import { terrainSpriteKey } from "./terrainSprite";
 import {
   accentFactionColor,
   factionColor,
+  footprintHalfExtentPx,
   labelText,
   badgeGlyph,
   shouldAccentBuilding,
@@ -164,22 +165,33 @@ export class Renderer {
     const ownerColor = player?.color ?? "#999999";
     const isBuilding = world.ecs.has(id, "buildingKind");
 
+    // Buildings frame their real footprint (2x2 ~48px, 3x3 ~72px world), not a
+    // single-tile box sized from the selection radius, so the owner outline and
+    // the faction accent extend to the building's visible edges. Units keep the
+    // radius-based ground ellipse.
+    const fp = isBuilding
+      ? footprintHalfExtentPx(def.footprint, cam.zoom, radius * cam.zoom)
+      : { halfW: radius * cam.zoom, halfH: radius * cam.zoom };
+
     // Owner ring / base plate UNDER the sprite so mine-vs-enemy-vs-faction is
     // always visible without selecting (player colour, not the baked faction
     // art). Two players of the same faction are told apart by this colour.
-    this.drawOwnerMarker(ctx, screen.x, screen.y, radius * cam.zoom, ownerColor, isBuilding);
+    this.drawOwnerMarker(ctx, screen.x, screen.y, fp.halfW, fp.halfH, radius * cam.zoom, ownerColor, isBuilding);
 
     // Faction-accent trim for SHARED (neutral) buildings. The atlas has one
     // neutral frame per shared building, so the body is identical for both
-    // sides; here we overlay an owner-faction accent band (cool steel-blue for
+    // sides; here we overlay an owner-faction accent (cool steel-blue for
     // Western Pact, warm olive/red for Red Union) so the SAME barracks / war
     // factory / refinery reads as its owner's side. Faction-specific structures
-    // already bake their palette into the frame and are skipped. Reads sim only.
-    if (isBuilding && player && shouldAccentBuilding(def)) {
-      const accent = accentFactionColor(player.faction);
-      if (accent) {
-        this.drawFactionAccent(ctx, screen.x, screen.y, radius * cam.zoom, accent);
-      }
+    // already bake their palette into the frame and are skipped. The under-sprite
+    // part is drawn here; a corner chip is stamped AFTER the sprite below so the
+    // accent is never fully occluded by the opaque building body. Reads sim only.
+    const accent =
+      isBuilding && player && shouldAccentBuilding(def)
+        ? accentFactionColor(player.faction)
+        : undefined;
+    if (accent) {
+      this.drawFactionAccentBase(ctx, screen.x, screen.y, fp.halfW, fp.halfH, accent);
     }
 
     drawSprite(ctx, {
@@ -191,6 +203,12 @@ export class Renderer {
       color: ownerColor,
       radius,
     });
+
+    // Faction corner chip ON TOP of the sprite so a shared building's side
+    // always reads even when the body covers the under-sprite trim band.
+    if (accent) {
+      this.drawFactionAccentOverlay(ctx, screen.x, screen.y, fp.halfW, fp.halfH, accent);
+    }
   }
 
   /**
@@ -202,17 +220,23 @@ export class Renderer {
     ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
+    halfW: number,
+    halfH: number,
     rPx: number,
     color: string,
     isBuilding: boolean,
   ): void {
     ctx.save();
     if (isBuilding) {
-      const half = Math.max(6, rPx);
+      // Frame the building's real footprint (per-axis half extents) so the
+      // outline hugs the visible body rather than a one-tile box.
+      const hw = Math.max(6, halfW);
+      const hh = Math.max(6, halfH);
       ctx.strokeStyle = color;
       ctx.globalAlpha = 0.85;
-      ctx.lineWidth = Math.max(1.5, 2 * (rPx / 24));
-      roundRectPath(ctx, cx - half, cy - half, half * 2, half * 2, Math.max(2, half * 0.2));
+      ctx.lineWidth = Math.max(1.5, 2 * (Math.min(hw, hh) / 24));
+      const corner = Math.max(2, Math.min(hw, hh) * 0.2);
+      roundRectPath(ctx, cx - hw, cy - hh, hw * 2, hh * 2, corner);
       ctx.stroke();
       ctx.globalAlpha = 0.12;
       ctx.fillStyle = color;
@@ -236,34 +260,39 @@ export class Renderer {
   }
 
   /**
-   * Draw a faction-colour accent on a SHARED (neutral) building so it reads as
-   * its owner's side without changing the baked atlas frame. A trim band hugs
-   * the top edge of the footprint and two short corner ticks frame it, inset
-   * just inside the player-colour owner outline so both channels stay legible
-   * (player colour = whose, faction accent = which side). Read-only.
+   * Under-sprite faction accent for a SHARED (neutral) building: an owner-
+   * faction edge frame sized to the building's real FOOTPRINT (not the one-tile
+   * selection radius) so it reaches the body's visible edges, plus corner ticks
+   * framing the top. Inset just inside the player-colour owner outline so both
+   * channels stay legible (player colour = whose, faction accent = which side).
+   * Painted before the sprite; the opaque body may still cover the top band for
+   * tall silhouettes, so {@link drawFactionAccentOverlay} stamps an on-top chip
+   * that always reads. Read-only.
    */
-  private drawFactionAccent(
+  private drawFactionAccentBase(
     ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
-    rPx: number,
+    halfW: number,
+    halfH: number,
     color: string,
   ): void {
-    const half = Math.max(6, rPx);
+    const hw = Math.max(6, halfW);
+    const hh = Math.max(6, halfH);
     // Inset one notch inside the owner outline so the rings do not overlap.
-    const inset = Math.max(1.5, half * 0.14);
-    const x0 = cx - half + inset;
-    const x1 = cx + half - inset;
-    const yTop = cy - half + inset;
-    const band = Math.max(2, half * 0.22);
+    const inset = Math.max(1.5, Math.min(hw, hh) * 0.14);
+    const x0 = cx - hw + inset;
+    const x1 = cx + hw - inset;
+    const yTop = cy - hh + inset;
+    const band = Math.max(2, Math.min(hw, hh) * 0.22);
     ctx.save();
-    // Top trim band.
+    // Top trim band spanning the footprint width.
     ctx.fillStyle = color;
     ctx.globalAlpha = 0.9;
     ctx.fillRect(x0, yTop, x1 - x0, band);
     // Corner ticks dropping down the two top corners for a framed read.
-    const tick = Math.max(3, half * 0.5);
-    ctx.lineWidth = Math.max(1.5, half * 0.16);
+    const tick = Math.max(3, Math.min(hw, hh) * 0.5);
+    ctx.lineWidth = Math.max(1.5, Math.min(hw, hh) * 0.16);
     ctx.strokeStyle = color;
     ctx.beginPath();
     ctx.moveTo(x0 + ctx.lineWidth / 2, yTop);
@@ -271,6 +300,40 @@ export class Renderer {
     ctx.moveTo(x1 - ctx.lineWidth / 2, yTop);
     ctx.lineTo(x1 - ctx.lineWidth / 2, yTop + tick);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * On-top faction accent for a SHARED (neutral) building: a small owner-
+   * faction chip in the bottom-right corner of the footprint, drawn AFTER the
+   * sprite so the side always reads even when the opaque building body covers
+   * the under-sprite trim band. Kept small and corner-anchored so it does not
+   * clutter the silhouette. Read-only.
+   */
+  private drawFactionAccentOverlay(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    halfW: number,
+    halfH: number,
+    color: string,
+  ): void {
+    const hw = Math.max(6, halfW);
+    const hh = Math.max(6, halfH);
+    const inset = Math.max(1.5, Math.min(hw, hh) * 0.14);
+    // Chip scales with the footprint but is capped so big buildings are not
+    // dominated by it; a short L-shaped tab hugging the bottom-right corner.
+    const chip = Math.max(5, Math.min(hw, hh) * 0.42);
+    const x1 = cx + hw - inset;
+    const y1 = cy + hh - inset;
+    ctx.save();
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = color;
+    // Solid corner chip with a dark keyline so it reads on any body colour.
+    ctx.fillRect(x1 - chip, y1 - chip, chip, chip);
+    ctx.strokeStyle = "rgba(0,0,0,0.65)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x1 - chip + 0.5, y1 - chip + 0.5, chip - 1, chip - 1);
     ctx.restore();
   }
 
@@ -558,7 +621,13 @@ function defFor(world: World, id: number): DrawableDef | undefined {
   if (bk) {
     const b = getBuilding(bk.defId);
     if (!b) return undefined;
-    return { sprite: b.sprite, name: b.name, faction: b.faction, category: b.category };
+    return {
+      sprite: b.sprite,
+      name: b.name,
+      faction: b.faction,
+      category: b.category,
+      footprint: b.footprint,
+    };
   }
   return undefined;
 }

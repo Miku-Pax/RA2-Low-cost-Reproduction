@@ -76,6 +76,30 @@ export interface OverlayDef {
   category?: string;
   /** Unit role (units only). */
   role?: string;
+  /** Building footprint in tiles (buildings only); sizes markers/accents. */
+  footprint?: { w: number; h: number };
+}
+
+/** World tile size in pixels (mirrors `engine/types.ts#TILE_SIZE`). */
+const TILE_PX = 24;
+
+/**
+ * On-screen pixel size (half-width/half-height from the entity centre) of a
+ * building footprint at the given camera zoom. The renderer draws the owner
+ * marker and the shared-building faction accent to this extent so they frame
+ * the building's real body (2x2 ~48px, 3x3 ~72px world) instead of a fixed
+ * one-tile box sized from the selection radius. Pure; no canvas/DOM access.
+ */
+export function footprintHalfExtentPx(
+  footprint: { w: number; h: number } | undefined,
+  zoom: number,
+  fallbackHalfPx: number,
+): { halfW: number; halfH: number } {
+  if (!footprint) return { halfW: fallbackHalfPx, halfH: fallbackHalfPx };
+  return {
+    halfW: (footprint.w * TILE_PX * zoom) / 2,
+    halfH: (footprint.h * TILE_PX * zoom) / 2,
+  };
 }
 
 /** The name label text for an entity, straight from its original def.name. */

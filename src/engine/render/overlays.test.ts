@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   accentFactionColor,
   factionColor,
+  footprintHalfExtentPx,
   labelText,
   badgeGlyph,
   shouldAccentBuilding,
@@ -63,6 +64,36 @@ describe("shouldAccentBuilding", () => {
   it("skips faction-specific buildings (palette already baked in the atlas)", () => {
     expect(shouldAccentBuilding({ faction: "allies" })).toBe(false);
     expect(shouldAccentBuilding({ faction: "soviets" })).toBe(false);
+  });
+});
+
+describe("footprintHalfExtentPx", () => {
+  it("sizes to the real footprint in pixels (tiles * 24 * zoom / 2)", () => {
+    // 2x2 footprint at zoom 1 -> 48px wide/tall -> 24px half extent.
+    expect(footprintHalfExtentPx({ w: 2, h: 2 }, 1, 999)).toEqual({ halfW: 24, halfH: 24 });
+    // 3x3 footprint at zoom 1 -> 72px -> 36px half extent.
+    expect(footprintHalfExtentPx({ w: 3, h: 3 }, 1, 999)).toEqual({ halfW: 36, halfH: 36 });
+  });
+
+  it("keeps per-axis extents for non-square footprints", () => {
+    expect(footprintHalfExtentPx({ w: 3, h: 2 }, 1, 999)).toEqual({ halfW: 36, halfH: 24 });
+  });
+
+  it("scales with camera zoom", () => {
+    expect(footprintHalfExtentPx({ w: 2, h: 2 }, 2, 999)).toEqual({ halfW: 48, halfH: 48 });
+  });
+
+  it("is larger than a one-tile selection-radius box for multi-tile buildings", () => {
+    const radius = 12; // ~half a tile, the selection radius for a building
+    const fallbackHalf = radius * 1; // one-tile box at zoom 1
+    const fp = footprintHalfExtentPx({ w: 2, h: 2 }, 1, fallbackHalf);
+    expect(fp.halfW).toBeGreaterThan(fallbackHalf);
+    expect(fp.halfH).toBeGreaterThan(fallbackHalf);
+  });
+
+  it("falls back to the given half extent when no footprint is provided", () => {
+    expect(footprintHalfExtentPx(undefined, 1, 15)).toEqual({ halfW: 15, halfH: 15 });
+    expect(footprintHalfExtentPx(undefined, 3, 15)).toEqual({ halfW: 15, halfH: 15 });
   });
 });
 
