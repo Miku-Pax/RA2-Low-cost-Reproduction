@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
+  accentFactionColor,
   factionColor,
   labelText,
   badgeGlyph,
+  shouldAccentBuilding,
   shouldDrawPersistentBar,
   shouldShowLabel,
 } from "./overlays";
@@ -25,6 +27,42 @@ describe("factionColor", () => {
     for (const f of ["allies", "soviets", "neutral"] as const) {
       expect(factionColor(f)).toMatch(/^#[0-9a-fA-F]{6}$/);
     }
+  });
+});
+
+describe("accentFactionColor", () => {
+  it("gives a distinct accent per owner faction", () => {
+    const a = accentFactionColor("allies");
+    const s = accentFactionColor("soviets");
+    expect(a).toBeDefined();
+    expect(s).toBeDefined();
+    expect(a).not.toBe(s);
+  });
+
+  it("returns valid hex colour strings for both factions", () => {
+    for (const f of ["allies", "soviets"] as const) {
+      expect(accentFactionColor(f)).toMatch(/^#[0-9a-fA-F]{6}$/);
+    }
+  });
+
+  it("returns undefined when there is no owner faction", () => {
+    expect(accentFactionColor(undefined)).toBeUndefined();
+  });
+
+  it("is distinct from the subdued faction strip colour so the accent reads", () => {
+    expect(accentFactionColor("allies")).not.toBe(factionColor("allies"));
+    expect(accentFactionColor("soviets")).not.toBe(factionColor("soviets"));
+  });
+});
+
+describe("shouldAccentBuilding", () => {
+  it("accents only shared (neutral) buildings", () => {
+    expect(shouldAccentBuilding({ faction: "neutral" })).toBe(true);
+  });
+
+  it("skips faction-specific buildings (palette already baked in the atlas)", () => {
+    expect(shouldAccentBuilding({ faction: "allies" })).toBe(false);
+    expect(shouldAccentBuilding({ faction: "soviets" })).toBe(false);
   });
 });
 

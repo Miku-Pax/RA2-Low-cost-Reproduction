@@ -7,9 +7,11 @@ import { Camera } from "./camera";
 import { drawSprite, getSpriteProvider } from "./sprites";
 import { terrainSpriteKey } from "./terrainSprite";
 import {
+  accentFactionColor,
   factionColor,
   labelText,
   badgeGlyph,
+  shouldAccentBuilding,
   shouldDrawPersistentBar,
   shouldShowLabel,
   type OverlayDef,
@@ -167,6 +169,19 @@ export class Renderer {
     // art). Two players of the same faction are told apart by this colour.
     this.drawOwnerMarker(ctx, screen.x, screen.y, radius * cam.zoom, ownerColor, isBuilding);
 
+    // Faction-accent trim for SHARED (neutral) buildings. The atlas has one
+    // neutral frame per shared building, so the body is identical for both
+    // sides; here we overlay an owner-faction accent band (cool steel-blue for
+    // Western Pact, warm olive/red for Red Union) so the SAME barracks / war
+    // factory / refinery reads as its owner's side. Faction-specific structures
+    // already bake their palette into the frame and are skipped. Reads sim only.
+    if (isBuilding && player && shouldAccentBuilding(def)) {
+      const accent = accentFactionColor(player.faction);
+      if (accent) {
+        this.drawFactionAccent(ctx, screen.x, screen.y, radius * cam.zoom, accent);
+      }
+    }
+
     drawSprite(ctx, {
       key: def.sprite,
       x: screen.x,
@@ -217,6 +232,45 @@ export class Renderer {
       ctx.strokeStyle = color;
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  /**
+   * Draw a faction-colour accent on a SHARED (neutral) building so it reads as
+   * its owner's side without changing the baked atlas frame. A trim band hugs
+   * the top edge of the footprint and two short corner ticks frame it, inset
+   * just inside the player-colour owner outline so both channels stay legible
+   * (player colour = whose, faction accent = which side). Read-only.
+   */
+  private drawFactionAccent(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rPx: number,
+    color: string,
+  ): void {
+    const half = Math.max(6, rPx);
+    // Inset one notch inside the owner outline so the rings do not overlap.
+    const inset = Math.max(1.5, half * 0.14);
+    const x0 = cx - half + inset;
+    const x1 = cx + half - inset;
+    const yTop = cy - half + inset;
+    const band = Math.max(2, half * 0.22);
+    ctx.save();
+    // Top trim band.
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.9;
+    ctx.fillRect(x0, yTop, x1 - x0, band);
+    // Corner ticks dropping down the two top corners for a framed read.
+    const tick = Math.max(3, half * 0.5);
+    ctx.lineWidth = Math.max(1.5, half * 0.16);
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x0 + ctx.lineWidth / 2, yTop);
+    ctx.lineTo(x0 + ctx.lineWidth / 2, yTop + tick);
+    ctx.moveTo(x1 - ctx.lineWidth / 2, yTop);
+    ctx.lineTo(x1 - ctx.lineWidth / 2, yTop + tick);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -288,9 +342,7 @@ export class Renderer {
 
       // Selection bracket + its health bar, on top of the always-on owner ring.
       if (sel.selected) {
-        ctx.strokeStyle = "#8affdf";
-        ctx.lineWidth = Math.max(1, cam.zoom);
-        ctx.strokeRect(screen.x - r, screen.y - r, r * 2, r * 2);
+        this.drawSelectionBracket(ctx, screen.x, screen.y, r, cam.zoom);
 
         const health = world.ecs.get(id, "health");
         if (health) {
@@ -317,7 +369,7 @@ export class Renderer {
           zoom: cam.zoom,
         })
       ) {
-        this.drawNameLabel(ctx, screen.x, screen.y - r, labelText(def));
+        this.drawNameLabel(ctx, screen.x, screen.y - r, labelText(def), def.faction);
       }
     }
   }
@@ -376,27 +428,83 @@ export class Renderer {
     ctx.fillText(badgeGlyph(def), gx + badge / 2, gy + badge / 2 + 0.5);
   }
 
-  /** Crisp name text with a dark outline/backing, centred above the entity. */
-  private drawNameLabel(ctx: CanvasRenderingContext2D, cx: number, topY: number, text: string): void {
+  /**
+   * Draw the selection marquee. Prefers the generated `ui/select-bracket`
+   * atlas chrome (four corner brackets in one cell) blitted to the selection
+   * box; falls back to a plain accent rectangle until the UI atlas decodes so
+   * selection never visually regresses.
+   */
+  private drawSelectionBracket(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    r: number,
+    zoom: number,
+  ): void {
+    const provider = getSpriteProvider();
+    if (provider.has("ui/select-bracket")) {
+      provider.drawTile(ctx, { key: "ui/select-bracket", x: cx - r, y: cy - r, w: r * 2, h: r * 2 });
+      return;
+    }
+    ctx.strokeStyle = "#8affdf";
+    ctx.lineWidth = Math.max(1, zoom);
+    ctx.strokeRect(cx - r, cy - r, r * 2, r * 2);
+  }
+
+  /**
+   * Crisp name text with a dark outline/backing, centred above the entity. When
+   * the entity belongs to a playable faction and the UI atlas is decoded, the
+   * matching faction badge (`ui/badge-allies` / `ui/badge-soviets`) is blitted
+   * to the left of the text so the side reads at a glance on the label itself.
+   */
+  private drawNameLabel(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    topY: number,
+    text: string,
+    faction: OverlayDef["faction"],
+  ): void {
     ctx.save();
     ctx.font = "bold 12px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
+
+    const provider = getSpriteProvider();
+    const badgeKey =
+      faction === "allies"
+        ? "ui/badge-allies"
+        : faction === "soviets"
+          ? "ui/badge-soviets"
+          : undefined;
+    const badge = 14;
+    const badgeGap = 3;
+    const showBadge = badgeKey !== undefined && provider.has(badgeKey);
+
     const metrics = ctx.measureText(text);
     const padX = 4;
-    const bw = metrics.width + padX * 2;
+    const badgeW = showBadge ? badge + badgeGap : 0;
+    const bw = metrics.width + padX * 2 + badgeW;
     const bh = 15;
     const by = topY - 8;
+    const left = cx - bw / 2;
     // Dark backing for contrast against any terrain.
     ctx.fillStyle = "rgba(0,0,0,0.6)";
-    roundRectPath(ctx, cx - bw / 2, by - bh, bw, bh, 3);
+    roundRectPath(ctx, left, by - bh, bw, bh, 3);
     ctx.fill();
+    // Faction badge chip at the left edge of the label.
+    if (showBadge && badgeKey) {
+      const bx = left + padX - 1;
+      const bgy = by - bh + (bh - badge) / 2;
+      provider.drawTile(ctx, { key: badgeKey, x: bx, y: bgy, w: badge, h: badge });
+    }
+    // Text is centred in the remaining space to the right of the badge.
+    const textCx = cx + badgeW / 2;
     // Outline then fill the text so it stays legible on light tiles.
     ctx.lineWidth = 3;
     ctx.strokeStyle = "rgba(0,0,0,0.85)";
-    ctx.strokeText(text, cx, by - 2);
+    ctx.strokeText(text, textCx, by - 2);
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(text, cx, by - 2);
+    ctx.fillText(text, textCx, by - 2);
     ctx.restore();
   }
 

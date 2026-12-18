@@ -33,6 +33,41 @@ export function factionColor(faction: OverlayFaction | undefined): string {
   return FACTION_COLORS[faction ?? "neutral"] ?? FACTION_COLORS.neutral;
 }
 
+/**
+ * FIXED faction ACCENT colours for the renderer's trim/accent pass on SHARED
+ * (neutral) buildings. These are deliberately brighter/warmer than the subdued
+ * `factionColor` strip so a steel-blue (Western Pact) vs olive/red (Red Union)
+ * accent band reads clearly on the body. Neutral/undecided owners get no accent
+ * (see {@link accentFactionColor} returning undefined).
+ */
+const FACTION_ACCENT_COLORS: Record<FactionId, string> = {
+  allies: "#6fc4ff", // cool steel-blue trim
+  soviets: "#e06a2a", // olive/red warm trim
+};
+
+/**
+ * The faction accent colour to paint on a building for the given OWNER faction,
+ * or `undefined` when there is no owner faction. This is what makes the SAME
+ * `faction: "neutral"` building (barracks, war factory, refinery, ...) read as
+ * Western Pact vs Red Union: the base atlas frame is identical for both sides,
+ * so the renderer overlays an owner-faction accent. Pure; the caller resolves
+ * the owner player's faction from the sim and passes it in.
+ */
+export function accentFactionColor(ownerFaction: FactionId | undefined): string | undefined {
+  if (!ownerFaction) return undefined;
+  return FACTION_ACCENT_COLORS[ownerFaction];
+}
+
+/**
+ * Whether a building should get the renderer's faction-accent trim pass. Only
+ * SHARED buildings (`faction: "neutral"`) need it, because faction-specific
+ * structures already bake their side's palette into the atlas frame. Applying
+ * it to a faction-tagged building would double up, so we skip those.
+ */
+export function shouldAccentBuilding(def: Pick<OverlayDef, "faction">): boolean {
+  return def.faction === "neutral";
+}
+
 /** Minimal def shape the overlay helpers read (unit or building def). */
 export interface OverlayDef {
   name: string;

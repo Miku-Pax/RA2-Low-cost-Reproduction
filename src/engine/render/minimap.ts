@@ -1,7 +1,8 @@
-import { TILE_SIZE, type TerrainKind, type Vec2 } from "../types";
+import { TILE_SIZE, type EntityId, type TerrainKind, type Vec2 } from "../types";
 import type { World } from "../../game/sim/world";
 import type { Fog } from "../map/fog";
 import { Camera } from "./camera";
+import { getSpriteProvider } from "./sprites";
 
 /**
  * Minimap: a downscaled view of the terrain with unit blips and the current
@@ -172,8 +173,13 @@ export class Minimap {
     );
   }
 
-  /** Draw terrain, blips and the camera viewport rectangle. */
-  draw(world: World, cam: Camera): void {
+  /**
+   * Draw terrain, blips and the camera viewport rectangle. An optional set of
+   * selected entity ids is marked with the `ui/blip` atlas glyph so the current
+   * selection is locatable on the minimap at a glance (additive; omitting it
+   * keeps the previous behaviour).
+   */
+  draw(world: World, cam: Camera, selected?: Iterable<EntityId>): void {
     const ctx = this.ctx;
     const L = this.layout(world);
     ctx.fillStyle = "#000";
@@ -181,8 +187,36 @@ export class Minimap {
 
     this.drawTerrain(world, L);
     this.drawBlips(world, L);
+    if (selected) this.drawSelectionBlips(world, L, selected);
     this.drawPings(L);
     this.drawViewport(cam, L);
+  }
+
+  /**
+   * Mark the viewer's selected entities with the generated `ui/blip` glyph so
+   * the selection stands out from the plain player-colour blips. Falls back to
+   * a bright accent ring until the UI atlas decodes. Fog-respecting via the
+   * existing blip pass is not needed here: these are the viewer's own units.
+   */
+  private drawSelectionBlips(world: World, L: MinimapLayout, selected: Iterable<EntityId>): void {
+    const ctx = this.ctx;
+    const provider = getSpriteProvider();
+    const hasBlip = provider.has("ui/blip");
+    const size = 7;
+    for (const id of selected) {
+      const tf = world.ecs.get(id, "transform");
+      if (!tf) continue;
+      const p = L.worldToMinimap(tf.pos);
+      if (hasBlip) {
+        provider.drawTile(ctx, { key: "ui/blip", x: p.x - size / 2, y: p.y - size / 2, w: size, h: size });
+      } else {
+        ctx.strokeStyle = "#8affdf";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, size / 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
   }
 
   /** Flash attack pings as expanding red rings that fade with age. */

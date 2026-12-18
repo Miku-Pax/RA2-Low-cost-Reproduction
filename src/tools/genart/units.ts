@@ -20,9 +20,9 @@
  * Faction styling comes from `factionStyle`: Western Pact cool steel-blue
  * bodies with cyan glass; Red Union olive/red bodies with amber glass; the
  * neutral Base Crawler in steel-grey. Owner/player colour is NOT baked here -
- * the renderer draws the owner ring in a later feature. All incidental detail
- * derives from `rngForKey(spec.key)` so generation stays byte-for-byte
- * deterministic.
+ * the renderer draws the owner ring in a later feature. Unit art is fully
+ * geometric (every point is placed from the facing basis, not scattered), so no
+ * per-key RNG is used; generation is deterministic by construction.
  *
  * Keys follow `unit/<faction>/<id>`, enumerated from the data registry. Each
  * unit emits exactly FACINGS=8 directional frames laid out horizontally.
@@ -35,11 +35,9 @@ import {
   fillPolygon,
   strokePolyline,
   outline,
-  rngForKey,
   type Point,
 } from "./draw";
 import { factionStyle, FACINGS, UNIT_BOX, type FactionStyle, type Ramp, type Rgb } from "./style";
-import type { Rng } from "../../engine/math/rng";
 
 export { FACINGS };
 
@@ -623,10 +621,6 @@ function painterFor(spec: UnitSpriteSpec, style: FactionStyle): FacingPainter {
 
 export function drawUnit(atlas: PixelBuffer, spec: UnitSpriteSpec, ox: number, oy: number): void {
   const style = factionStyle(spec.faction);
-  // Touch the RNG so seeded incidental detail stays deterministic per key.
-  const rng: Rng = rngForKey(spec.key);
-  void rng;
-
   const paint = painterFor(spec, style);
 
   for (let f = 0; f < FACINGS; f++) {

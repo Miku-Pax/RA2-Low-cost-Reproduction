@@ -1,7 +1,7 @@
 import { FIXED_STEP_MS, TILE_SIZE, type EntityId, type Vec2 } from "../../engine/types";
 import { Camera } from "../../engine/render/camera";
 import { Renderer } from "../../engine/render/world";
-import { getSpriteProvider } from "../../engine/render/sprites";
+import { getSpriteProvider, type SpriteProvider } from "../../engine/render/sprites";
 import { Minimap, minimapClickToCamera, MinimapLayout, AttackPings } from "../../engine/render/minimap";
 import { PointerInput } from "../../engine/input/pointer";
 import { nextIdleUnit } from "../../engine/input/idle";
@@ -51,6 +51,26 @@ interface LandingFx {
   durationMs: number;
 }
 
+/** Lifetimes (ms) for the combat-feedback effects driven by projectile impact. */
+const IMPACT_MS = 320;
+const BEAM_MS = 260;
+
+/**
+ * One active combat-feedback effect (view-only, wall-clock timed). An `impact`
+ * is a shell/bullet hit burst at the target; a `beam` is an energy line from
+ * attacker to target. Both are started from the sim's `projectileImpact` event
+ * and read the sim only (positions snapshotted when the event fired).
+ */
+interface CombatFx {
+  kind: "impact" | "beam";
+  startMs: number;
+  durationMs: number;
+  /** Impact / target point in world pixels. */
+  to: Vec2;
+  /** Beam origin (attacker) in world pixels; undefined for impacts. */
+  from?: Vec2;
+}
+
 /**
  * Live-match view + input runtime.
  *
@@ -88,6 +108,13 @@ export class MatchView {
   private disposed = false;
   private attackMoveArmed = false;
   private minimapDragging = false;
+  /**
+   * CSS `cursor` values built from the UI atlas cursor sprites once decoded
+   * (`url(data:...) hotx hoty, fallback`). Empty until the atlas is ready; the
+   * canvas keeps the native cursor until then. `applyCursor` swaps between the
+   * default and attack cursors as the attack-move affordance arms/disarms.
+   */
+  private cursorCss: { default: string; attack: string } | null = null;
   /** Last entity the idle-unit hotkey centred on, for stable cycling. */
   private lastIdleFocus = 0;
   /**
@@ -98,6 +125,13 @@ export class MatchView {
    * simulation stays deterministic (golden rule 1).
    */
   private readonly landings = new Map<EntityId, LandingFx>();
+
+  /**
+   * Active combat-feedback effects (impact bursts + energy beams) started from
+   * the sim's `projectileImpact` event. View-only and wall-clock timed, so they
+   * read the sim but never mutate it and do not affect determinism.
+   */
+  private readonly combatFx: CombatFx[] = [];
 
   private readonly disposers: Array<() => void> = [];
 
@@ -153,6 +187,7 @@ export class MatchView {
 
     this.wireAlerts(world);
     this.wireBuildFeedback(world);
+    this.wireCombatFx(world);
 
     this.selection = new Selection(world);
     this.groups = new ControlGroups(world);
@@ -163,6 +198,7 @@ export class MatchView {
     this.wireHud();
     this.wireMinimap();
     this.wireResize();
+    this.wireCursor();
     this.revealFog();
   }
 
@@ -233,8 +269,9 @@ export class MatchView {
     this.updateHover();
     this.renderer.draw(this.match.world, this.camera, alpha);
     this.drawMarquee();
+    this.drawCombatFx();
     this.drawLandings();
-    this.minimap.draw(this.match.world, this.camera);
+    this.minimap.draw(this.match.world, this.camera, this.selection.toArray());
     this.hud.update(this.match.world, this.localPlayerId, this.selection.toArray());
     this.onFrame?.();
   }
@@ -293,6 +330,34 @@ export class MatchView {
       }),
       // Drop a landing effect if its building dies while still animating.
       world.events.on("entityDied", ({ id }) => this.landings.delete(id)),
+    );
+  }
+
+  /**
+   * Surface combat feedback from the sim's `projectileImpact` event: a compact
+   * impact burst at every hit, and an energy beam from attacker to target for
+   * beam-kind weapons (so the generated `effect/impact` and `effect/beam` atlas
+   * art reaches the screen). Positions are snapshotted at event time (both
+   * entities are still alive when `projectileImpact` fires, matching the ping
+   * tracker); the effects are wall-clock animated and read-only, so sim
+   * determinism is untouched (golden rule 1).
+   */
+  private wireCombatFx(world: import("../sim/world").GameWorld): void {
+    const posOf = (id: EntityId): Vec2 | undefined => {
+      const tf = world.ecs.get(id, "transform");
+      return tf ? { x: tf.pos.x, y: tf.pos.y } : undefined;
+    };
+    this.disposers.push(
+      world.events.on("projectileImpact", ({ target, attacker, kind }) => {
+        const to = posOf(target);
+        if (!to) return;
+        const nowMs = performance.now();
+        this.combatFx.push({ kind: "impact", startMs: nowMs, durationMs: IMPACT_MS, to });
+        if (kind === "beam") {
+          const from = posOf(attacker);
+          if (from) this.combatFx.push({ kind: "beam", startMs: nowMs, durationMs: BEAM_MS, to, from });
+        }
+      }),
     );
   }
 
@@ -379,6 +444,84 @@ export class MatchView {
     }
   }
 
+  /**
+   * Draw active combat-feedback effects: an `effect/impact` burst at each hit
+   * and an `effect/beam` energy line from attacker to target for beam weapons.
+   * Both blit the generated effects atlas (via the active sprite provider) and
+   * fade out over their lifetime. Wall-clock timed and read-only; finished
+   * effects are pruned here. Falls back to simple primitives before the effects
+   * atlas decodes so feedback never disappears mid-load.
+   */
+  private drawCombatFx(): void {
+    if (this.combatFx.length === 0) return;
+    const ctx = this.ctx;
+    const z = this.camera.zoom;
+    const nowMs = performance.now();
+    const provider = getSpriteProvider();
+    const hasImpact = provider.has("effect/impact");
+    const hasBeam = provider.has("effect/beam");
+
+    for (let i = this.combatFx.length - 1; i >= 0; i--) {
+      const fx = this.combatFx[i];
+      const t = (nowMs - fx.startMs) / fx.durationMs;
+      if (t >= 1) {
+        this.combatFx.splice(i, 1);
+        continue;
+      }
+      const alpha = 1 - t;
+      const to = this.camera.worldToScreen(fx.to);
+      ctx.save();
+      if (fx.kind === "beam" && fx.from) {
+        const from = this.camera.worldToScreen(fx.from);
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const len = Math.hypot(dx, dy);
+        const width = Math.max(4, 7 * z);
+        ctx.globalAlpha = 0.85 * alpha;
+        if (hasBeam && len > 0.5) {
+          // Blit the vertical beam cell stretched to the segment: translate to
+          // the midpoint, rotate so the cell's +y runs along the beam.
+          const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+          ctx.translate(mid.x, mid.y);
+          ctx.rotate(Math.atan2(dy, dx) - Math.PI / 2);
+          provider.drawTile(ctx, {
+            key: "effect/beam",
+            x: -width / 2,
+            y: -len / 2,
+            w: width,
+            h: len,
+          });
+        } else {
+          ctx.strokeStyle = "#c8ecff";
+          ctx.lineWidth = Math.max(2, 3 * z);
+          ctx.beginPath();
+          ctx.moveTo(from.x, from.y);
+          ctx.lineTo(to.x, to.y);
+          ctx.stroke();
+        }
+      } else {
+        // Impact burst scaled up slightly over its short life.
+        const size = (TILE_SIZE * z) * (0.7 + 0.5 * t);
+        ctx.globalAlpha = alpha;
+        if (hasImpact) {
+          provider.drawTile(ctx, {
+            key: "effect/impact",
+            x: to.x - size / 2,
+            y: to.y - size / 2,
+            w: size,
+            h: size,
+          });
+        } else {
+          ctx.fillStyle = "#ffd27a";
+          ctx.beginPath();
+          ctx.arc(to.x, to.y, Math.max(2, size * 0.25), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
   // --- Wiring ----------------------------------------------------------------
 
   private submit(cmds: ReturnType<typeof contextCommand>): void {
@@ -393,7 +536,7 @@ export class MatchView {
         const worldPt = this.camera.screenToWorld(screen);
         if (this.attackMoveArmed) {
           this.submit(attackMoveCommand(world, worldPt, this.selection.toArray()));
-          this.attackMoveArmed = false;
+          this.setAttackMoveArmed(false);
           this.audioCues.order();
           return;
         }
@@ -459,7 +602,7 @@ export class MatchView {
     const sel = this.selection.toArray();
     switch (key) {
       case "a":
-        this.attackMoveArmed = true;
+        this.setAttackMoveArmed(true);
         break;
       case "s":
         this.submit(stopCommand(world, sel));
@@ -494,7 +637,7 @@ export class MatchView {
         break;
       case "escape":
         this.selection.clear();
-        this.attackMoveArmed = false;
+        this.setAttackMoveArmed(false);
         break;
       case "p":
         this.setPaused(!this.paused);
@@ -526,6 +669,69 @@ export class MatchView {
     if (typeof provider.onReady === "function") {
       provider.onReady(() => this.hud.paintPaletteIcons());
     }
+  }
+
+  /**
+   * Build custom RA2-style cursors from the UI atlas (`ui/cursor-default`,
+   * `ui/cursor-attack`) and apply them to the canvas. Each cursor sprite frame
+   * is blitted into a small offscreen canvas and turned into a `url(data:...)`
+   * CSS cursor with a sensible hotspot. The build is deferred until the atlas
+   * image decodes (via `onReady`); until then the native cursor is used. All
+   * reads only; no sim access.
+   */
+  private wireCursor(): void {
+    const provider = getSpriteProvider();
+    if (typeof provider.iconFrame !== "function") return;
+    const build = (): void => {
+      if (this.disposed) return;
+      const css = this.buildCursors(provider);
+      if (css) {
+        this.cursorCss = css;
+        this.applyCursor();
+      }
+    };
+    build();
+    if (typeof provider.onReady === "function") provider.onReady(build);
+  }
+
+  /**
+   * Resolve the default/attack cursor sprites to CSS `cursor` strings, or null
+   * if the frames are not decoded yet. The arrow's hotspot sits at its tip
+   * (top-left); the attack reticle's hotspot is centred.
+   */
+  private buildCursors(provider: SpriteProvider): { default: string; attack: string } | null {
+    const toCss = (key: string, hotX: number, hotY: number, fallback: string): string | null => {
+      const frame = provider.iconFrame?.(key);
+      if (!frame || !frame.ready) return null;
+      const canvas = document.createElement("canvas");
+      if (typeof canvas.getContext !== "function") return null;
+      canvas.width = frame.sw;
+      canvas.height = frame.sh;
+      const cctx = canvas.getContext("2d");
+      if (!cctx) return null;
+      try {
+        cctx.drawImage(frame.image, frame.sx, frame.sy, frame.sw, frame.sh, 0, 0, frame.sw, frame.sh);
+        return `url(${canvas.toDataURL("image/png")}) ${hotX} ${hotY}, ${fallback}`;
+      } catch {
+        return null;
+      }
+    };
+    const def = toCss("ui/cursor-default", 4, 3, "default");
+    const atk = toCss("ui/cursor-attack", 12, 12, "crosshair");
+    if (!def || !atk) return null;
+    return { default: def, attack: atk };
+  }
+
+  /** Apply the correct custom cursor for the current mode (attack-move armed?). */
+  private applyCursor(): void {
+    if (!this.cursorCss) return;
+    this.canvas.style.cursor = this.attackMoveArmed ? this.cursorCss.attack : this.cursorCss.default;
+  }
+
+  /** Arm/disarm attack-move and swap the canvas cursor to match. */
+  private setAttackMoveArmed(armed: boolean): void {
+    this.attackMoveArmed = armed;
+    this.applyCursor();
   }
 
   private wireHud(): void {

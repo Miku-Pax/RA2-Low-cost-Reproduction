@@ -107,6 +107,16 @@ player.
 - **Palette:** `NEUTRAL_RAMP`, steel-grey, used for the shared economy/tech
   spine buildings and the Base Crawler (MCV). Neutral buildings still get the
   owner ring at runtime so capture/ownership stays clear.
+- **Per-owner faction accent (runtime):** the atlas has a single neutral frame
+  per shared building, so the body is identical for both sides. The renderer
+  (`world.ts`) therefore overlays an **owner-faction accent trim** on shared
+  buildings only, driven by the owning player's faction: cool steel-blue for
+  Western Pact, warm olive/red for Red Union (`accentFactionColor` in
+  `overlays.ts`). This makes the same barracks / war factory / refinery read as
+  its side without changing the data `faction` tag or sprite key. Faction-
+  specific structures already bake their palette into the frame and are skipped
+  (`shouldAccentBuilding`). It reinforces, and does not replace, the owner ring
+  (player colour) and the faction colour strip.
 
 ### Terrain ramps
 
@@ -238,6 +248,12 @@ auto-placed finished-building drop) and richer smoke so feedback reads clearly.
 Flames use a warm shadow->highlight ramp; smoke a grey ramp; shields a cool
 translucent ring.
 
+Combat feedback is wired view-side in `MatchView` from the sim's
+`projectileImpact` event (read-only, wall-clock timed, never mutating the sim):
+`effect/impact` plays a short burst at every hit, and `effect/beam` draws an
+energy line from attacker to target for `beam`-kind weapons (the allied Beam
+Spire and soviet Arc Tower). `effect/dust` plays on the building-landing drop.
+
 ## UI chrome
 
 Non-directional UI sprites keyed `ui/<name>` give the HUD a cohesive,
@@ -247,6 +263,17 @@ The overhaul expects these to support a RA2-style sidebar: panel borders,
 beveled buttons, a selection bracket, and an original faction badge glyph
 (chevron / diamond) usable in the HUD. Cursors and chrome use a steel base with
 a single bright accent; the attack cursor is red.
+
+**Runtime wiring.** `MatchView` sets the canvas cursor from `ui/cursor-default`
+(hotspot at the arrow tip) and swaps to `ui/cursor-attack` (centred hotspot)
+while attack-move is armed. The world renderer draws the selection marquee from
+`ui/select-bracket` and stamps the owner's faction badge (`ui/badge-allies` /
+`ui/badge-soviets`) on the hover/selection name label. The minimap marks the
+current selection with `ui/blip`. The `button` / `panel` / `panel-corner`
+sprites are the atlas reference for the sidebar skin, which the HUD renders in
+the DOM with matching steel colours (the HUD stays DOM-only per golden rule 1),
+so those three are intentionally not blitted to the canvas; `cursor-move` is
+kept in the set as the pan/command-cursor reference.
 
 ### Build-palette icons
 
