@@ -4,7 +4,8 @@ import type { Fog } from "../map/fog";
 import { projectiles } from "../../game/sim/projectiles";
 import { getUnit, getBuilding } from "../../game/data";
 import { Camera } from "./camera";
-import { drawSprite } from "./sprites";
+import { drawSprite, getSpriteProvider } from "./sprites";
+import { terrainSpriteKey } from "./terrainSprite";
 
 /**
  * Canvas 2D world renderer. Conforms to the `Renderer` contract in
@@ -80,13 +81,22 @@ export class Renderer {
     const maxTx = Math.min(map.width - 1, Math.ceil(botRight.x / TILE_SIZE));
     const maxTy = Math.min(map.height - 1, Math.ceil(botRight.y / TILE_SIZE));
     const size = TILE_SIZE * cam.zoom;
+    const provider = getSpriteProvider();
 
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
         const kind = map.terrainAt(tx, ty);
         const origin = cam.worldToScreen({ x: tx * TILE_SIZE, y: ty * TILE_SIZE });
-        ctx.fillStyle = TERRAIN_COLORS[kind] ?? TERRAIN_COLORS.land;
-        ctx.fillRect(origin.x, origin.y, size + 1, size + 1);
+        const key = terrainSpriteKey(kind);
+        if (provider.has(key)) {
+          // Blit the generated terrain tile scaled to the cell. +1 on size
+          // closes sub-pixel gaps between adjacent tiles at fractional zoom.
+          provider.drawTile(ctx, { key, x: origin.x, y: origin.y, w: size + 1, h: size + 1 });
+        } else {
+          // Flat-colour fallback until the terrain atlas is decoded.
+          ctx.fillStyle = TERRAIN_COLORS[kind] ?? TERRAIN_COLORS.land;
+          ctx.fillRect(origin.x, origin.y, size + 1, size + 1);
+        }
       }
     }
   }

@@ -14,7 +14,7 @@
 
 import type { AtlasFrameMap, AtlasSprite } from "./atlas";
 import { frameForFacing } from "./atlas";
-import type { SpriteDrawOptions, SpriteProvider } from "./sprites";
+import type { SpriteDrawOptions, SpriteProvider, TileDrawOptions } from "./sprites";
 
 /** An atlas image + its frame map + decode state. */
 interface LoadedAtlas {
@@ -76,6 +76,30 @@ export class AtlasProvider implements SpriteProvider {
       opts.y - dh / 2,
       dw,
       dh,
+    );
+  }
+
+  /**
+   * Blit a single non-directional frame top-left anchored, scaled to fill the
+   * destination rect. Used by the world renderer for terrain tiles. No-op when
+   * the owning atlas is not yet decoded (the renderer only calls this after
+   * {@link has}, so the flat-colour fallback covers the pre-decode window).
+   */
+  drawTile(ctx: CanvasRenderingContext2D, opts: TileDrawOptions): void {
+    const atlas = this.index.get(opts.key);
+    if (!atlas || !atlas.ready) return;
+    const sprite: AtlasSprite = atlas.map.sprites[opts.key];
+    const frame = sprite.frames[0];
+    ctx.drawImage(
+      atlas.image,
+      frame.x,
+      frame.y,
+      frame.w,
+      frame.h,
+      opts.x,
+      opts.y,
+      opts.w,
+      opts.h,
     );
   }
 

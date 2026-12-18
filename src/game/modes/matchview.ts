@@ -1,6 +1,7 @@
 import { FIXED_STEP_MS, TILE_SIZE, type EntityId, type Vec2 } from "../../engine/types";
 import { Camera } from "../../engine/render/camera";
 import { Renderer } from "../../engine/render/world";
+import { getSpriteProvider } from "../../engine/render/sprites";
 import { Minimap, minimapClickToCamera, MinimapLayout, AttackPings } from "../../engine/render/minimap";
 import { PointerInput } from "../../engine/input/pointer";
 import { nextIdleUnit } from "../../engine/input/idle";
@@ -348,6 +349,19 @@ export class MatchView {
       ctx.globalAlpha = 0.35 * alpha * (1 - ease);
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(center.x - halfW, center.y - halfH, halfW * 2, halfH * 2);
+      // Baked ground-dust puff from the effects atlas (when decoded): a couple
+      // of kick-up clouds along the lower footprint edge, fading with the pop.
+      const provider = getSpriteProvider();
+      if (provider.has("effect/dust")) {
+        ctx.globalAlpha = 0.8 * alpha;
+        const dustSize = TILE_SIZE * z;
+        const corners = [-0.6, 0.0, 0.6];
+        for (const fx2 of corners) {
+          const dx = center.x + fx2 * halfW - dustSize / 2;
+          const dy = center.y + halfH - dustSize / 2;
+          provider.drawTile(ctx, { key: "effect/dust", x: dx, y: dy, w: dustSize, h: dustSize });
+        }
+      }
       ctx.restore();
     }
   }
