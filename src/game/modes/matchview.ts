@@ -1,4 +1,4 @@
-import { FIXED_STEP_MS, type EntityId, type Vec2 } from "../../engine/types";
+import { FIXED_STEP_MS, TILE_SIZE, type EntityId, type Vec2 } from "../../engine/types";
 import { Camera } from "../../engine/render/camera";
 import { Renderer } from "../../engine/render/world";
 import { Minimap, minimapClickToCamera, MinimapLayout, AttackPings } from "../../engine/render/minimap";
@@ -18,7 +18,7 @@ import {
 import { ControlGroups, isGroupSlot } from "../../engine/input/controlgroups";
 import { Hud } from "../ui/hud";
 import { contextCommand, attackMoveCommand, stopCommand, rallyCommand } from "../ui/commands";
-import { buildability, findPlacementTile } from "../sim/production";
+import { buildability, buildStatus, canPlaceBuilding } from "../sim/production";
 import { getBuilding, getUnit } from "../data";
 import type { GameWorld } from "../sim/world";
 import type { TileMap } from "../../engine/map/tilemap";
@@ -76,6 +76,14 @@ export class MatchView {
   private disposed = false;
   private attackMoveArmed = false;
   private minimapDragging = false;
+  /**
+   * Building placement mode: set to the defId of a Ready building when the
+   * player clicks its (Ready) HUD icon. While set, the cursor shows a footprint
+   * preview that follows the mouse (green when legal, red otherwise); a left
+   * click on a legal tile places it, right-click / Esc cancels. View-side only;
+   * placement is submitted as a `placeReadyBuilding` command.
+   */
+  private placingDefId: string | null = null;
   /** Last entity the idle-unit hotkey centred on, for stable cycling. */
   private lastIdleFocus = 0;
 
@@ -210,6 +218,7 @@ export class MatchView {
     if (!this.paused) this.pings.tick(FIXED_STEP_MS);
     this.renderer.draw(this.match.world, this.camera, alpha);
     this.drawMarquee();
+    this.drawPlacementPreview();
     this.minimap.draw(this.match.world, this.camera);
     this.hud.update(this.match.world, this.localPlayerId, this.selection.toArray());
     this.onFrame?.();
@@ -241,6 +250,57 @@ export class MatchView {
     this.ctx.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
   }
 
+  /**
+   * Draw the building footprint preview that follows the cursor while in
+   * placement mode: a translucent grid box, green on a legal tile and red on an
+   * illegal one (unbuildable terrain / overlap / outside build radius / fog).
+   * Pure view layer; it reads the sim and fog but never mutates them.
+   */
+  private drawPlacementPreview(): void {
+    const defId = this.placingDefId;
+    if (!defId) return;
+    // Drop placement mode if the building is no longer Ready (e.g. the yard was
+    // destroyed, or the item was cancelled from the queue panel).
+    const status = buildStatus(this.match.world, this.localPlayerId);
+    if (status.defId !== defId || !status.ready) {
+      this.placingDefId = null;
+      return;
+    }
+    const def = getBuilding(defId);
+    const origin = this.placementOriginTile(defId);
+    if (!def || !origin) return;
+    const legal = this.placementLegal(defId, origin);
+    const ctx = this.ctx;
+    const z = this.camera.zoom;
+    const cell = TILE_SIZE * z;
+    const tl = this.camera.worldToScreen({ x: origin.tx * TILE_SIZE, y: origin.ty * TILE_SIZE });
+    const w = def.footprint.w * cell;
+    const h = def.footprint.h * cell;
+
+    ctx.save();
+    ctx.fillStyle = legal ? "rgba(80,220,120,0.28)" : "rgba(230,70,70,0.28)";
+    ctx.strokeStyle = legal ? "rgba(120,255,160,0.95)" : "rgba(255,90,90,0.95)";
+    ctx.lineWidth = 2;
+    ctx.fillRect(tl.x, tl.y, w, h);
+    ctx.strokeRect(tl.x, tl.y, w, h);
+    // Per-tile grid lines so the footprint reads as a build grid.
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = legal ? "rgba(120,255,160,0.5)" : "rgba(255,90,90,0.5)";
+    for (let dx = 1; dx < def.footprint.w; dx++) {
+      ctx.beginPath();
+      ctx.moveTo(tl.x + dx * cell, tl.y);
+      ctx.lineTo(tl.x + dx * cell, tl.y + h);
+      ctx.stroke();
+    }
+    for (let dy = 1; dy < def.footprint.h; dy++) {
+      ctx.beginPath();
+      ctx.moveTo(tl.x, tl.y + dy * cell);
+      ctx.lineTo(tl.x + w, tl.y + dy * cell);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // --- Wiring ----------------------------------------------------------------
 
   private submit(cmds: ReturnType<typeof contextCommand>): void {
@@ -252,6 +312,12 @@ export class MatchView {
     const pid = this.localPlayerId;
     this.pointer.setHandlers({
       onClick: (screen, mods) => {
+        // In building placement mode a left click drops the building; it never
+        // selects/deselects units.
+        if (this.placingDefId) {
+          this.tryPlaceAtCursor();
+          return;
+        }
         const worldPt = this.camera.screenToWorld(screen);
         if (this.attackMoveArmed) {
           this.submit(attackMoveCommand(world, worldPt, this.selection.toArray()));
@@ -281,6 +347,11 @@ export class MatchView {
         if (ids.length > 0) this.audioCues.select();
       },
       onContext: (screen, mods) => {
+        // Right-click cancels building placement mode (building stays Ready).
+        if (this.placingDefId) {
+          this.cancelPlacement();
+          return;
+        }
         const worldPt = this.camera.screenToWorld(screen);
         const sel = this.selection.toArray();
         const rally = rallyCommand(world, pid, sel, worldPt);
@@ -355,6 +426,11 @@ export class MatchView {
         this.focusNextIdle(true);
         break;
       case "escape":
+        if (this.placingDefId) {
+          // Esc first cancels placement mode (building stays Ready).
+          this.cancelPlacement();
+          break;
+        }
         this.selection.clear();
         this.attackMoveArmed = false;
         break;
@@ -378,7 +454,7 @@ export class MatchView {
     this.hud.setCallbacks({
       onBuild: (defId) => {
         if (getBuilding(defId)) {
-          this.tryPlaceBuilding(defId);
+          this.onBuildingIconClick(defId);
           return;
         }
         const unit = getUnit(defId);
@@ -417,26 +493,118 @@ export class MatchView {
     return undefined;
   }
 
-  private tryPlaceBuilding(defId: string): void {
+  /**
+   * A building icon was clicked. Three cases, matching the RA flow:
+   *   1. the building is READY (finished its drip): enter placement mode so the
+   *      player positions it on the map with a footprint preview;
+   *   2. the building is already in progress: ignore the click (it is building);
+   *   3. otherwise: queue it for construction (drip-charged over its build time)
+   *      if allowed, or raise an alert explaining why it cannot start.
+   */
+  private onBuildingIconClick(defId: string): void {
     const world = this.match.world;
     const nowMs = world.tick * FIXED_STEP_MS;
-    // One authoritative check (shared with the HUD gating and the sim command)
-    // so a blocked build always tells the player why instead of doing nothing.
+    const status = buildStatus(world, this.localPlayerId);
+
+    if (status.defId === defId && status.ready) {
+      // Re-click a Ready building re-enters placement mode (e.g. after cancel).
+      this.placingDefId = defId;
+      return;
+    }
+    if (status.defId === defId && !status.ready) {
+      // Already under construction: nothing to do.
+      return;
+    }
+
+    // Not building this one yet: try to START construction (queue on the yard).
     const verdict = buildability(world, this.localPlayerId, defId);
     if (!verdict.ok) {
-      this.hud.raiseAlert("build", verdict.message ?? "Cannot build here", nowMs);
+      this.hud.raiseAlert("build", verdict.message ?? "Cannot build", nowMs);
       if (verdict.reason === "funds") this.audioCues.insufficientFunds();
       return;
     }
-    // A legal tile is guaranteed by `buildability`; place there and submit a
-    // placeBuilding command (the sim charges the cost and applies it next tick,
-    // keeping all intent Command-driven per golden rule 2).
-    const at = findPlacementTile(world, this.localPlayerId, defId);
-    if (!at) {
-      this.hud.raiseAlert("build", "No clear space near base", nowMs);
+    // All building intent is Command-driven (golden rule 2): the yard hosts the
+    // serial construction queue. Target the yard; the sim routes a building defId
+    // to `queueBuilding`.
+    const yard = this.findYard();
+    if (yard === undefined) {
+      this.hud.raiseAlert("build", "Needs a Construction Yard", nowMs);
       return;
     }
-    world.submit({ t: "placeBuilding", playerId: this.localPlayerId, defId, at });
+    world.submit({ t: "queueProduction", building: yard, defId });
+  }
+
+  /** The local player's Construction Yard entity, if any. */
+  private findYard(): EntityId | undefined {
+    const world = this.match.world;
+    for (const id of world.ecs.query("buildingKind", "owner")) {
+      if (world.ecs.get(id, "owner")!.playerId !== this.localPlayerId) continue;
+      if (world.ecs.get(id, "buildingKind")!.defId === "yard") return id;
+    }
+    return undefined;
+  }
+
+  /** Origin tile (top-left of footprint) under the current cursor for `defId`. */
+  private placementOriginTile(defId: string): { tx: number; ty: number } | null {
+    const def = getBuilding(defId);
+    if (!def) return null;
+    const worldPt = this.camera.screenToWorld(this.pointer.pointerPos);
+    const center = this.match.world.map.worldToTile(worldPt);
+    // Center the footprint on the cursor tile (matches the deploy anchor math).
+    return {
+      tx: center.tx - Math.floor(def.footprint.w / 2),
+      ty: center.ty - Math.floor(def.footprint.h / 2),
+    };
+  }
+
+  /**
+   * Is a placement legal for the preview? Combines the sim's placement rules
+   * (terrain, overlap, build radius) with a view-side fog check: a building may
+   * not be placed on tiles the local player has never explored.
+   */
+  private placementLegal(defId: string, origin: { tx: number; ty: number }): boolean {
+    const world = this.match.world;
+    if (!canPlaceBuilding(world, this.localPlayerId, defId, origin)) return false;
+    const def = getBuilding(defId);
+    if (!def) return false;
+    for (let dy = 0; dy < def.footprint.h; dy++) {
+      for (let dx = 0; dx < def.footprint.w; dx++) {
+        if (!this.fog.explored(this.localPlayerId, origin.tx + dx, origin.ty + dy)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** Leave placement mode (building stays Ready and can be re-selected). */
+  private cancelPlacement(): void {
+    this.placingDefId = null;
+  }
+
+  /**
+   * Try to place the building currently in placement mode at the cursor. On a
+   * legal tile this submits `placeReadyBuilding` (no charge; the cost was paid
+   * during the drip), exits placement mode, and gives audio feedback. On an
+   * illegal tile it alerts and stays in placement mode. The camera is NOT moved.
+   */
+  private tryPlaceAtCursor(): void {
+    const defId = this.placingDefId;
+    if (!defId) return;
+    const world = this.match.world;
+    const nowMs = world.tick * FIXED_STEP_MS;
+    const origin = this.placementOriginTile(defId);
+    if (!origin || !this.placementLegal(defId, origin)) {
+      this.hud.raiseAlert("build", "Cannot build there", nowMs);
+      return;
+    }
+    world.submit({
+      t: "placeReadyBuilding",
+      playerId: this.localPlayerId,
+      building: this.findYard() ?? 0,
+      defId,
+      at: origin,
+    });
+    this.placingDefId = null;
+    this.audioCues.order();
   }
 
   private wireMinimap(): void {

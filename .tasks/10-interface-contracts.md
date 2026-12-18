@@ -148,6 +148,7 @@ type Command =
   | { t: "queueProduction"; building: EntityId; defId: string }
   | { t: "cancelProduction"; building: EntityId; index: number }
   | { t: "placeBuilding"; playerId: number; defId: string; at: TileCoord }
+  | { t: "placeReadyBuilding"; playerId: number; building: EntityId; defId: string; at: TileCoord }
   | { t: "deploy"; unit: EntityId }      // MCV -> yard, etc.
   | { t: "pause"; paused: boolean }
   // UX-optimization intents (added additively in Batch 4 / FEAT-008):
@@ -163,6 +164,16 @@ of the next tick. The renderer/HUD and AI both produce `Command`s only.
 > variants were added additively for the UX-optimization set (stances, sell for
 > partial refund, one-click repair toggle). Existing variants are unchanged, so
 > prior consumers are unaffected. Any new consumer must handle the full union.
+>
+> Extension note (building-construction rework): `placeReadyBuilding` was added
+> additively to complete the RA-style flow. The human HUD queues a building as
+> `queueProduction` on the Construction Yard (the sim routes a building `defId`
+> to the serial yard build queue, drip-charging over `buildTimeMs`); when the
+> item reaches the Ready state the player places it with `placeReadyBuilding`,
+> which lands the structure WITHOUT charging again (the cost was paid during the
+> drip) and frees the queue slot. `placeBuilding` is unchanged and still used by
+> the AI (and MCV-deploy founds a yard directly): it charges the full cost and
+> places instantly. Existing variants are unaffected.
 
 ## 7. Rendering (owner: 08-render-camera-hud)
 

@@ -102,4 +102,40 @@ describe("sim tick order + command application", () => {
       .filter((e) => world.ecs.get(e, "buildingKind")!.defId === "power-plant");
     expect(built.length).toBe(1);
   });
+
+  it("human build flow: queueProduction(building) drip-builds then placeReadyBuilding lands it", () => {
+    const world = makeWorld(32, 32, 5000);
+    const yard = addYard(world, 0, 10, 10);
+    // Yard hosts the serial building queue (as a deployed yard would).
+    world.ecs.add(yard, "production", { queue: [], progressMs: 0 });
+    world.players[0].power = { produced: 1000, consumed: 0 };
+    const sim = createSim(world);
+
+    // A building defId sent as queueProduction routes to the serial yard queue.
+    world.submit({ t: "queueProduction", building: yard, defId: "power-plant" });
+    sim.step();
+    expect(world.ecs.get(yard, "production")!.queue[0]?.defId).toBe("power-plant");
+
+    // Drip to completion; it parks Ready (no power-plant entity spawned yet).
+    sim.run(500);
+    const q = world.ecs.get(yard, "production")!.queue;
+    expect(q[0]?.ready).toBe(true);
+    expect(
+      world.ecs.query("buildingKind").filter((e) => world.ecs.get(e, "buildingKind")!.defId === "power-plant"),
+    ).toHaveLength(0);
+
+    // Cost drip-charged exactly once (no double charge).
+    const plant = getBuilding("power-plant")!;
+    expect(world.players[0].credits).toBeCloseTo(5000 - plant.cost, 0);
+
+    // The player places it; it lands and the queue frees, with no extra charge.
+    const creditsBefore = world.players[0].credits;
+    world.submit({ t: "placeReadyBuilding", playerId: 0, building: yard, defId: "power-plant", at: { tx: 14, ty: 14 } });
+    sim.step();
+    expect(
+      world.ecs.query("buildingKind").filter((e) => world.ecs.get(e, "buildingKind")!.defId === "power-plant"),
+    ).toHaveLength(1);
+    expect(world.players[0].credits).toBe(creditsBefore);
+    expect(world.ecs.get(yard, "production")!.queue).toHaveLength(0);
+  });
 });

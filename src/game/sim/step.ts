@@ -8,8 +8,10 @@ import { stepHarvesters } from "./harvester";
 import {
   stepProduction,
   queueProduction,
+  queueBuilding,
   cancelProduction,
   placeBuilding,
+  placeReadyBuilding,
   canPlaceBuilding,
   prereqsMet,
   setRallyPoint,
@@ -149,9 +151,18 @@ export function applyCommand(world: World, pathfinder: Pathfinder, cmd: Command)
         setAttackMove(world, id, undefined);
       }
       break;
-    case "queueProduction":
-      queueProduction(world, cmd.building, cmd.defId);
+    case "queueProduction": {
+      // A building defId routes to the serial yard construction queue (RA flow:
+      // drip-charge then place when Ready); a unit defId queues on its factory.
+      const bdef = getBuilding(cmd.defId);
+      if (bdef) {
+        const owner = world.ecs.get(cmd.building, "owner");
+        if (owner) queueBuilding(world, owner.playerId, cmd.defId);
+      } else {
+        queueProduction(world, cmd.building, cmd.defId);
+      }
       break;
+    }
     case "cancelProduction":
       cancelProduction(world, cmd.building, cmd.index);
       break;
@@ -172,6 +183,14 @@ export function applyCommand(world: World, pathfinder: Pathfinder, cmd: Command)
       if (!canPlaceBuilding(world, cmd.playerId, cmd.defId, cmd.at)) break;
       const placedId = placeBuilding(world, cmd.playerId, cmd.defId, cmd.at);
       if (placedId !== 0) spendCredits(world, cmd.playerId, bdef.cost);
+      break;
+    }
+    case "placeReadyBuilding": {
+      // The player places a building that was already drip-charged and is sitting
+      // Ready in their yard queue. No charge here (cost was paid over the build
+      // time); `placeReadyBuilding` validates legality + the Ready state and
+      // frees the queue slot on success.
+      placeReadyBuilding(world, cmd.playerId, cmd.defId, cmd.at);
       break;
     }
     case "deploy":
@@ -240,6 +259,10 @@ export function deployUnit(world: World, unit: EntityId): EntityId {
   world.ecs.add(id, "footprint", { w, h });
   world.ecs.add(id, "vision", { range: yardDef.vision });
   world.ecs.add(id, "selectable", { selected: false, radius: TILE_SIZE * 0.5 });
+  // The yard hosts the serial building-construction queue (RA-style: queue ->
+  // drip-charge -> Ready -> player places). Give it a production component so
+  // the HUD can route `queueProduction` for buildings here.
+  world.ecs.add(id, "production", { queue: [], progressMs: 0 });
 
   world.ecs.destroy(unit);
   world.events.emit("entitySpawned", { id });

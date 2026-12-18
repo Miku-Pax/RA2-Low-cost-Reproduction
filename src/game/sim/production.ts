@@ -145,6 +145,92 @@ export function cancelProduction(world: World, building: EntityId, index: number
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Building construction queue (RA-style: queue -> drip -> Ready -> place)
+// ---------------------------------------------------------------------------
+
+/** The player's first live Construction Yard entity, or 0 if none. */
+export function playerYard(world: World, playerId: number): EntityId {
+  for (const e of world.ecs.query("buildingKind", "owner", "production")) {
+    if (world.ecs.get(e, "owner")!.playerId !== playerId) continue;
+    if (world.ecs.get(e, "buildingKind")!.defId === "yard") return e;
+  }
+  return 0;
+}
+
+/**
+ * State of the building currently in a player's construction queue, read by the
+ * HUD to drive the icon (idle / building with progress / Ready to place).
+ */
+export interface BuildStatus {
+  /** defId being built or ready, or undefined when the queue is idle. */
+  defId?: string;
+  /** Build progress 0..1 (1 when Ready). */
+  progress: number;
+  /** True once drip is done and the building is waiting to be placed. */
+  ready: boolean;
+}
+
+/** Read the building-construction status for a player (reads their yard queue). */
+export function buildStatus(world: World, playerId: number): BuildStatus {
+  const yard = playerYard(world, playerId);
+  if (yard === 0) return { progress: 0, ready: false };
+  const prod = world.ecs.get(yard, "production");
+  const item = prod?.queue[0];
+  if (!item) return { progress: 0, ready: false };
+  const def = getBuilding(item.defId);
+  if (!def) return { progress: 0, ready: false };
+  const progress = def.buildTimeMs > 0 ? Math.min(1, item.spentMs / def.buildTimeMs) : 1;
+  return { defId: item.defId, progress, ready: Boolean(item.ready) };
+}
+
+/**
+ * Queue a building for construction on the player's yard. Buildings build
+ * serially: rejected (returns false) if a building is already in progress or
+ * Ready, if the def is not a building, the player has no yard, or prereqs are
+ * unmet. The drip charge and Ready transition happen in {@link stepProduction}.
+ */
+export function queueBuilding(world: World, playerId: number, defId: string): boolean {
+  const def = getBuilding(defId);
+  if (!def) return false;
+  if (!prereqsMet(world, playerId, defId)) return false;
+  const yard = playerYard(world, playerId);
+  if (yard === 0) return false;
+  const prod = world.ecs.get(yard, "production")!;
+  // Serial building queue: only one building item at a time.
+  if (prod.queue.length > 0) return false;
+  prod.queue.push({ defId, spentMs: 0 });
+  prod.progressMs = 0;
+  return true;
+}
+
+/**
+ * Place a building the player has already built (drip-charged) and that is in
+ * the Ready state. Validates the placement is legal, spawns the building WITHOUT
+ * charging again (the cost was paid over the build time), and clears the Ready
+ * item from the yard queue. Returns the new entity id, or 0 on rejection.
+ */
+export function placeReadyBuilding(
+  world: World,
+  playerId: number,
+  defId: string,
+  at: TileCoord,
+): EntityId {
+  const yard = playerYard(world, playerId);
+  if (yard === 0) return 0;
+  const prod = world.ecs.get(yard, "production")!;
+  const item = prod.queue[0];
+  if (!item || !item.ready || item.defId !== defId) return 0;
+  if (!canPlaceBuilding(world, playerId, defId, at)) return 0;
+  const placed = placeBuilding(world, playerId, defId, at);
+  if (placed === 0) return 0;
+  // Remove the Ready item now that it has landed; the queue frees up for the
+  // next building.
+  prod.queue.shift();
+  prod.progressMs = prod.queue.length > 0 ? prod.queue[0].spentMs : 0;
+  return placed;
+}
+
 /**
  * Validate a building placement for `playerId` at tile `at`.
  *
@@ -253,6 +339,7 @@ export type BuildBlock =
   | "noYard"
   | "prereq"
   | "funds"
+  | "busy"
   | "noSpace";
 
 export interface Buildability {
@@ -266,10 +353,19 @@ export interface Buildability {
 }
 
 /**
- * Evaluate whether `playerId` can build `defId` right now, returning the first
- * blocking reason with a player-facing message. Checks, in order: definition
- * exists, the player owns a Construction Yard, prerequisites are met, the cost
- * is affordable, and a legal placement tile exists near the base.
+ * Evaluate whether `playerId` can START BUILDING `defId` right now (i.e. queue
+ * it on the yard), returning the first blocking reason with a player-facing
+ * message. Checks, in order: definition exists, the player owns a Construction
+ * Yard, prerequisites are met, no other building already occupies the serial
+ * construction queue, and the cost is affordable.
+ *
+ * Space is NOT checked here: in the RA flow a building is queued and
+ * drip-charged first, then placed by the player, so legal space is validated at
+ * placement time ({@link canPlaceBuilding}) rather than at queue time.
+ *
+ * NOTE: when `defId` is the building currently in the queue (in progress or
+ * Ready) this returns `ok: true` so the HUD keeps that icon live — a click then
+ * means "show progress" or "enter placement" rather than "queue again".
  */
 export function buildability(world: World, playerId: number, defId: string): Buildability {
   const def = getBuilding(defId);
@@ -290,13 +386,17 @@ export function buildability(world: World, playerId: number, defId: string): Bui
     };
   }
 
+  // The building already in (or Ready in) the serial construction queue stays
+  // live; everything else greys out while it is occupied.
+  const status = buildStatus(world, playerId);
+  if (status.defId !== undefined) {
+    if (status.defId === defId) return { ok: true };
+    return { ok: false, reason: "busy", message: "Construction in progress" };
+  }
+
   const player = world.players[playerId];
   if (!player || player.credits < def.cost) {
     return { ok: false, reason: "funds", message: "Insufficient funds" };
-  }
-
-  if (!findPlacementTile(world, playerId, defId)) {
-    return { ok: false, reason: "noSpace", message: "No clear space near base" };
   }
 
   return { ok: true };
@@ -369,8 +469,10 @@ export function placeBuilding(world: World, playerId: number, defId: string, at:
   world.ecs.add(id, "selectable", { selected: false, radius: TILE_SIZE * 0.5 });
   if (def.weapon) world.ecs.add(id, "weapon", { defId, cooldownMs: 0 });
   // Buildings that produce units carry a production queue so they can be given
-  // `queueProduction` commands. Non-producers (power, walls) get none.
-  if (def.produces && def.produces.length > 0) {
+  // `queueProduction` commands. The Construction Yard also carries one: it hosts
+  // the serial BUILDING construction queue (classic RA, drip-charged then placed
+  // when Ready). Pure non-producers (power, walls, defenses) get none.
+  if (defId === "yard" || (def.produces && def.produces.length > 0)) {
     world.ecs.add(id, "production", { queue: [], progressMs: 0 });
   }
 
@@ -446,6 +548,14 @@ export function stepProduction(world: World): void {
       continue;
     }
 
+    // A building that has finished its drip sits Ready at the head of the queue
+    // waiting for the player to place it. It must not advance, re-charge, or
+    // block via the funds-hold path; the whole queue is parked until placement.
+    if (item.ready) {
+      prod.progressMs = def.buildTimeMs;
+      continue;
+    }
+
     const factor = brownoutFactor(player);
     const stepMs = FIXED_STEP_MS * factor;
     const remainingMs = Math.max(0, def.buildTimeMs - item.spentMs);
@@ -469,27 +579,36 @@ export function stepProduction(world: World): void {
         if (!canAfford(world, owner.playerId, def.cost)) continue;
         spendCredits(world, owner.playerId, def.cost);
       }
-      finishItem(world, building, owner.playerId, def);
-      prod.queue.shift();
-      prod.progressMs = prod.queue.length > 0 ? prod.queue[0].spentMs : 0;
+      const unit = getUnit(def.id);
+      if (unit) {
+        // Units spawn immediately from the factory and leave the queue.
+        finishItem(world, building, owner.playerId, unit);
+        prod.queue.shift();
+        prod.progressMs = prod.queue.length > 0 ? prod.queue[0].spentMs : 0;
+      } else {
+        // Buildings do NOT leave the queue: they enter the Ready state and wait
+        // for the player to place them (classic RA). The item stays at the head
+        // so the serial building queue is blocked until placement. The cost was
+        // already drip-charged over the build time, so placement must not charge
+        // again (see `placeReadyBuilding`).
+        if (!item.ready) {
+          item.ready = true;
+          prod.progressMs = def.buildTimeMs;
+          world.events.emit("productionComplete", { building, defId: def.id, unit: 0 });
+        }
+      }
     }
   }
 }
 
-function finishItem(world: World, building: EntityId, playerId: number, def: UnitDef | BuildingDef): void {
-  const unit = getUnit(def.id);
-  if (unit) {
-    const spawned = spawnUnit(world, building, playerId, unit);
-    // Rally point (UX item 3): send the fresh unit toward the factory's rally.
-    const rally = rallyPoint(world, building);
-    const mob = world.ecs.get(spawned, "mobility");
-    if (rally && mob) {
-      mob.path = [{ x: rally.x, y: rally.y }];
-      setMoveGoal(world, spawned, world.map.worldToTile(rally));
-    }
-    world.events.emit("productionComplete", { building, defId: def.id, unit: spawned });
-  } else {
-    // Building completed in a factory queue: ready for placement by the HUD.
-    world.events.emit("productionComplete", { building, defId: def.id, unit: 0 });
+function finishItem(world: World, building: EntityId, playerId: number, unit: UnitDef): void {
+  const spawned = spawnUnit(world, building, playerId, unit);
+  // Rally point (UX item 3): send the fresh unit toward the factory's rally.
+  const rally = rallyPoint(world, building);
+  const mob = world.ecs.get(spawned, "mobility");
+  if (rally && mob) {
+    mob.path = [{ x: rally.x, y: rally.y }];
+    setMoveGoal(world, spawned, world.map.worldToTile(rally));
   }
+  world.events.emit("productionComplete", { building, defId: unit.id, unit: spawned });
 }

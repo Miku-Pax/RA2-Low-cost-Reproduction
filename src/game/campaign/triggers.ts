@@ -389,7 +389,9 @@ export function spawnMissionBuilding(
   world.ecs.add(id, "vision", { range: def.vision });
   world.ecs.add(id, "selectable", { selected: false, radius: TILE_SIZE * 0.5 });
   if (def.weapon) world.ecs.add(id, "weapon", { defId, cooldownMs: 0 });
-  if (def.produces && def.produces.length > 0) {
+  // The Construction Yard hosts the player's serial building-construction queue
+  // (RA flow), so it carries a production component just like a unit factory.
+  if (defId === "yard" || (def.produces && def.produces.length > 0)) {
     world.ecs.add(id, "production", { queue: [], progressMs: 0 });
   }
   world.events.emit("entitySpawned", { id });
