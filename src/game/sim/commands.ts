@@ -17,6 +17,7 @@ export type Command =
   | { t: "queueProduction"; building: EntityId; defId: string }
   | { t: "cancelProduction"; building: EntityId; index: number }
   | { t: "placeBuilding"; playerId: number; defId: string; at: TileCoord }
+  | { t: "placeReadyBuilding"; playerId: number; building: EntityId; defId: string; at: TileCoord }
   | { t: "deploy"; unit: EntityId }
   | { t: "pause"; paused: boolean }
   // --- UX optimization intents (additive; see 10-interface-contracts.md) ---

@@ -19,6 +19,14 @@ export type HarvState = "idle" | "seeking" | "harvesting" | "returning" | "unloa
 export interface ProductionItem {
   defId: string;
   spentMs: number;
+  /**
+   * Building-only: set true once the item has finished its build-time drip and
+   * is waiting for the player to place it on the map (classic RA "Ready"
+   * state). A ready item stays at the head of the queue and blocks the rest of
+   * the queue until it is placed (buildings build serially). Units never set
+   * this flag; they spawn immediately on completion.
+   */
+  ready?: boolean;
 }
 
 /**

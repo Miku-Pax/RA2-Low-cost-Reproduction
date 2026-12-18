@@ -3,7 +3,7 @@ import type { World } from "../../game/sim/world";
 import { getBuilding, getUnit, buildingsForFaction, unitsForFaction } from "../../game/data";
 import type { BuildingDef, ProducibleKind, UnitDef } from "../../game/data/schema";
 import { isBrownout } from "../../game/sim/economy";
-import { buildability } from "../../game/sim/production";
+import { buildability, buildStatus } from "../../game/sim/production";
 
 /**
  * DOM overlay HUD (golden rule 1: separate from the canvas, reads world only and
@@ -235,13 +235,23 @@ export class Hud {
   ): void {
     this.paletteEl.replaceChildren();
     if (this.activeTab === "buildings") {
+      // Status of the single building in the serial construction queue (if any),
+      // used to drive the in-progress and Ready affordances on the icons.
+      const status = buildStatus(world, playerId);
       for (const def of buildingsForFaction(faction)) {
         // Buildings are gated by the shared buildability check so a button is
-        // only live when the build would actually succeed; otherwise it greys
-        // out and its tooltip explains why (prereq / funds / space / no yard).
+        // only live when the build can actually start (or when it is the icon
+        // that is building / Ready); otherwise it greys out AND disables, and
+        // its tooltip explains why (prereq / funds / busy / no yard).
         const verdict = buildability(world, playerId, def.id);
+        const building = status.defId === def.id;
         this.paletteEl.appendChild(
-          this.paletteButton(def.id, def.name, def.cost, verdict.ok, verdict.message),
+          this.paletteButton(def.id, def.name, def.cost, {
+            enabled: verdict.ok,
+            disabledReason: verdict.message,
+            progress: building && !status.ready ? status.progress : undefined,
+            ready: building && status.ready,
+          }),
         );
       }
       return;
@@ -250,7 +260,7 @@ export class Hud {
     if (!tab) return;
     for (const def of unitsForFaction(faction)) {
       if (def.role !== tab.role) continue;
-      this.paletteEl.appendChild(this.paletteButton(def.id, def.name, def.cost, true));
+      this.paletteEl.appendChild(this.paletteButton(def.id, def.name, def.cost, { enabled: true }));
     }
   }
 
@@ -258,25 +268,70 @@ export class Hud {
     defId: string,
     name: string,
     cost: number,
-    enabled = true,
-    disabledReason?: string,
+    opts: {
+      enabled: boolean;
+      disabledReason?: string;
+      /** Build progress 0..1 while this building is under construction. */
+      progress?: number;
+      /** True when this building has finished building and awaits placement. */
+      ready?: boolean;
+    },
   ): HTMLButtonElement {
+    const { enabled, disabledReason, progress, ready } = opts;
     const b = this.el("button") as HTMLButtonElement;
-    b.textContent = `${name}\n$${cost}`;
     styleButton(b);
+    b.style.position = "relative";
+    b.style.overflow = "hidden";
     b.style.whiteSpace = "pre-line";
     b.style.fontSize = "11px";
-    if (enabled) {
-      b.title = defId;
-      b.style.opacity = "1";
-    } else {
-      // Grey out and explain, but keep it clickable so the click handler can
-      // still raise a transient alert with the reason (never a dead button).
-      b.title = disabledReason ?? "Unavailable";
-      b.style.opacity = "0.45";
-      b.style.borderColor = "#555";
+
+    // Progress fill (left-to-right) painted behind the label while building.
+    if (progress !== undefined) {
+      const fill = this.el("div");
+      fill.style.cssText =
+        "position:absolute;left:0;top:0;bottom:0;background:rgba(80,160,255,0.45);pointer-events:none;";
+      fill.style.width = `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%`;
+      b.appendChild(fill);
     }
-    b.addEventListener("click", () => this.callbacks.onBuild?.(defId));
+
+    const label = this.el("div");
+    label.style.cssText = "position:relative;pointer-events:none;";
+    if (ready) {
+      label.textContent = `${name}\nReady`;
+    } else if (progress !== undefined) {
+      label.textContent = `${name}\n${Math.round(progress * 100)}%`;
+    } else {
+      label.textContent = `${name}\n$${cost}`;
+    }
+    b.appendChild(label);
+
+    if (ready) {
+      // Highlight the Ready building so the player sees it can be placed.
+      b.style.opacity = "1";
+      b.style.borderColor = "#ffd54a";
+      b.style.boxShadow = "0 0 6px 1px rgba(255,213,74,0.8)";
+      b.style.background = "#4a5a2a";
+      b.disabled = false;
+      b.title = "Ready - click to place";
+    } else if (enabled) {
+      b.style.opacity = "1";
+      b.disabled = false;
+      b.title = progress !== undefined ? "Building..." : defId;
+    } else {
+      // Genuinely disabled: greyed, non-interactive, tooltip explains why. We
+      // also set `disabled` so the browser blocks the click entirely (the prior
+      // opacity-only gating was easy to miss / override).
+      b.style.opacity = "0.4";
+      b.style.borderColor = "#555";
+      b.style.background = "#2a2a2a";
+      b.style.cursor = "not-allowed";
+      b.disabled = true;
+      b.title = disabledReason ?? "Unavailable";
+    }
+    b.addEventListener("click", () => {
+      if (b.disabled) return;
+      this.callbacks.onBuild?.(defId);
+    });
     return b;
   }
 
