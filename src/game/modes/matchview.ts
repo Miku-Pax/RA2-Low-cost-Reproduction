@@ -230,12 +230,24 @@ export class MatchView {
   private render(alpha: number): void {
     this.pointer.updatePan(FIXED_STEP_MS, { x: this.canvas.width, y: this.canvas.height });
     if (!this.paused) this.pings.tick(FIXED_STEP_MS);
+    this.updateHover();
     this.renderer.draw(this.match.world, this.camera, alpha);
     this.drawMarquee();
     this.drawLandings();
     this.minimap.draw(this.match.world, this.camera);
     this.hud.update(this.match.world, this.localPlayerId, this.selection.toArray());
     this.onFrame?.();
+  }
+
+  /**
+   * Resolve the entity under the pointer and hand its id to the renderer so it
+   * can show a name label on hover. Reuses the existing {@link pickAt} logic;
+   * reads the sim only and sets the id via the renderer's public field, so the
+   * frozen `draw(world, cam, alpha)` signature is untouched.
+   */
+  private updateHover(): void {
+    const worldPt = this.camera.screenToWorld(this.pointer.pointerPos);
+    this.renderer.hoveredEntityId = pickAt(this.match.world, worldPt);
   }
 
   /** Subscribe to sim events that surface as HUD alerts (UX item 10). */

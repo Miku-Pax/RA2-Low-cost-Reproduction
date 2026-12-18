@@ -6,6 +6,14 @@ import { getUnit, getBuilding } from "../../game/data";
 import { Camera } from "./camera";
 import { drawSprite, getSpriteProvider } from "./sprites";
 import { terrainSpriteKey } from "./terrainSprite";
+import {
+  factionColor,
+  labelText,
+  badgeGlyph,
+  shouldDrawPersistentBar,
+  shouldShowLabel,
+  type OverlayDef,
+} from "./overlays";
 
 /**
  * Canvas 2D world renderer. Conforms to the `Renderer` contract in
@@ -48,6 +56,13 @@ export class Renderer {
   private readonly ctx: CanvasRenderingContext2D;
   viewerPlayerId: number;
   fog?: Fog;
+  /**
+   * Entity currently under the pointer, or 0 for none. Set by the view
+   * (matchview) each frame BEFORE {@link draw}; the renderer reads it to show a
+   * name label on hover. Threading it through a public field keeps the frozen
+   * `draw(world, cam, alpha)` signature intact. The renderer never writes it.
+   */
+  hoveredEntityId = 0;
 
   constructor(ctx: CanvasRenderingContext2D, opts: RendererOptions) {
     this.ctx = ctx;
@@ -143,15 +158,66 @@ export class Renderer {
     if (!def) return;
 
     const screen = cam.worldToScreen(tf.pos);
+    const radius = sel?.radius ?? TILE_SIZE * 0.4;
+    const ownerColor = player?.color ?? "#999999";
+    const isBuilding = world.ecs.has(id, "buildingKind");
+
+    // Owner ring / base plate UNDER the sprite so mine-vs-enemy-vs-faction is
+    // always visible without selecting (player colour, not the baked faction
+    // art). Two players of the same faction are told apart by this colour.
+    this.drawOwnerMarker(ctx, screen.x, screen.y, radius * cam.zoom, ownerColor, isBuilding);
+
     drawSprite(ctx, {
       key: def.sprite,
       x: screen.x,
       y: screen.y,
       facing: tf.facing,
       scale: cam.zoom,
-      color: player?.color ?? "#999999",
-      radius: sel?.radius ?? TILE_SIZE * 0.4,
+      color: ownerColor,
+      radius,
     });
+  }
+
+  /**
+   * Draw the always-on owner marker beneath an entity: a translucent ground
+   * ring/disc for units, a rounded footprint outline for buildings, both in the
+   * owning player's colour. Read-only; never touches sim state.
+   */
+  private drawOwnerMarker(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rPx: number,
+    color: string,
+    isBuilding: boolean,
+  ): void {
+    ctx.save();
+    if (isBuilding) {
+      const half = Math.max(6, rPx);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = Math.max(1.5, 2 * (rPx / 24));
+      roundRectPath(ctx, cx - half, cy - half, half * 2, half * 2, Math.max(2, half * 0.2));
+      ctx.stroke();
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = color;
+      ctx.fill();
+    } else {
+      const r = Math.max(4, rPx);
+      // Flattened ground ellipse so units read as standing on the ground.
+      ctx.translate(cx, cy + r * 0.25);
+      ctx.scale(1, 0.5);
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = Math.max(1.2, r * 0.12);
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawProjectiles(ctx: CanvasRenderingContext2D, world: World, cam: Camera): void {
@@ -194,37 +260,171 @@ export class Renderer {
     }
   }
 
-  /** Selection rings/boxes and health bars for selected entities. */
+  /**
+   * World-space identifiability overlays, drawn front-most:
+   *   - a persistent slim health bar + faction colour strip + type badge above
+   *     every VISIBLE entity (fog-respecting), not only selected ones;
+   *   - a selection bracket + its health bar for selected entities (unchanged
+   *     behaviour so selection never regresses);
+   *   - a name label for selected or hovered entities (and a compact always-on
+   *     label at high zoom).
+   */
   private drawOverlays(ctx: CanvasRenderingContext2D, world: World, cam: Camera): void {
     const view = this.viewBounds(ctx, cam);
     for (const id of world.ecs.query("transform", "selectable")) {
-      const sel = world.ecs.get(id, "selectable")!;
-      if (!sel.selected) continue;
       const tf = world.ecs.get(id, "transform")!;
       if (!inView(tf.pos, view)) continue;
+      const sel = world.ecs.get(id, "selectable")!;
       const screen = cam.worldToScreen(tf.pos);
       const r = Math.max(5, sel.radius * cam.zoom) + 2;
+      const visible = this.entityVisible(world, tf.pos);
+      const def = defFor(world, id);
 
-      // Selection box.
-      ctx.strokeStyle = "#8affdf";
-      ctx.lineWidth = Math.max(1, cam.zoom);
-      ctx.strokeRect(screen.x - r, screen.y - r, r * 2, r * 2);
+      // Persistent info bar: only for entities the viewer can currently see
+      // (fog-respecting) and only when large enough on screen to avoid clutter.
+      if (visible && def && shouldDrawPersistentBar(sel.radius * cam.zoom)) {
+        this.drawPersistentBar(ctx, screen.x, screen.y, r, cam.zoom, world, id, def);
+      }
 
-      // Health bar above the entity.
-      const health = world.ecs.get(id, "health");
-      if (health) {
-        const barW = r * 2;
-        const barH = Math.max(2, 3 * cam.zoom);
-        const frac = Math.max(0, Math.min(1, health.hp / health.max));
-        const bx = screen.x - r;
-        const by = screen.y - r - barH - 2;
-        ctx.fillStyle = "rgba(0,0,0,0.6)";
-        ctx.fillRect(bx, by, barW, barH);
-        ctx.fillStyle = healthColor(frac);
-        ctx.fillRect(bx, by, barW * frac, barH);
+      // Selection bracket + its health bar, on top of the always-on owner ring.
+      if (sel.selected) {
+        ctx.strokeStyle = "#8affdf";
+        ctx.lineWidth = Math.max(1, cam.zoom);
+        ctx.strokeRect(screen.x - r, screen.y - r, r * 2, r * 2);
+
+        const health = world.ecs.get(id, "health");
+        if (health) {
+          const barW = r * 2;
+          const barH = Math.max(2, 3 * cam.zoom);
+          const frac = Math.max(0, Math.min(1, health.hp / health.max));
+          const bx = screen.x - r;
+          const by = screen.y - r - barH - 2;
+          ctx.fillStyle = "rgba(0,0,0,0.6)";
+          ctx.fillRect(bx, by, barW, barH);
+          ctx.fillStyle = healthColor(frac);
+          ctx.fillRect(bx, by, barW * frac, barH);
+        }
+      }
+
+      // Name label on selection or hover (and at high zoom). Only for entities
+      // the viewer can see, so fogged enemies stay hidden.
+      if (
+        def &&
+        visible &&
+        shouldShowLabel({
+          selected: sel.selected,
+          hovered: id === this.hoveredEntityId,
+          zoom: cam.zoom,
+        })
+      ) {
+        this.drawNameLabel(ctx, screen.x, screen.y - r, labelText(def));
       }
     }
   }
+
+  /**
+   * Draw the persistent slim health bar, faction colour strip and a small type
+   * badge above an entity. The health bar reuses {@link healthColor}; the strip
+   * uses the FIXED faction colour (distinct from the owner ring's player
+   * colour); the badge glyph encodes the building category / unit role.
+   */
+  private drawPersistentBar(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rPx: number,
+    zoom: number,
+    world: World,
+    id: number,
+    def: DrawableDef,
+  ): void {
+    const barW = rPx * 2;
+    const barH = Math.max(2, 2.5 * zoom);
+    const bx = cx - rPx;
+    const by = cy - rPx - barH - 2;
+
+    // Health bar (skip if no health component; still draw faction strip/badge).
+    const health = world.ecs.get(id, "health");
+    if (health) {
+      const frac = Math.max(0, Math.min(1, health.hp / health.max));
+      ctx.fillStyle = "rgba(0,0,0,0.55)";
+      ctx.fillRect(bx, by, barW, barH);
+      ctx.fillStyle = healthColor(frac);
+      ctx.fillRect(bx, by, barW * frac, barH);
+    }
+
+    // Faction colour strip directly below the health bar.
+    const stripH = Math.max(1.5, 1.8 * zoom);
+    const sy = by + barH + 1;
+    ctx.fillStyle = factionColor(def.faction);
+    ctx.fillRect(bx, sy, barW, stripH);
+
+    // Type badge in the top-left corner of the bar: a small dark chip with a
+    // category/role glyph so the kind reads without selecting.
+    const badge = Math.max(6, 7 * zoom);
+    const gx = bx - 1;
+    const gy = by - badge - 1;
+    ctx.fillStyle = "rgba(0,0,0,0.7)";
+    ctx.fillRect(gx, gy, badge, badge);
+    ctx.strokeStyle = factionColor(def.faction);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(gx + 0.5, gy + 0.5, badge - 1, badge - 1);
+    ctx.fillStyle = "#f2f2f2";
+    ctx.font = `bold ${Math.max(6, Math.round(badge * 0.8))}px monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(badgeGlyph(def), gx + badge / 2, gy + badge / 2 + 0.5);
+  }
+
+  /** Crisp name text with a dark outline/backing, centred above the entity. */
+  private drawNameLabel(ctx: CanvasRenderingContext2D, cx: number, topY: number, text: string): void {
+    ctx.save();
+    ctx.font = "bold 12px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    const metrics = ctx.measureText(text);
+    const padX = 4;
+    const bw = metrics.width + padX * 2;
+    const bh = 15;
+    const by = topY - 8;
+    // Dark backing for contrast against any terrain.
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    roundRectPath(ctx, cx - bw / 2, by - bh, bw, bh, 3);
+    ctx.fill();
+    // Outline then fill the text so it stays legible on light tiles.
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(0,0,0,0.85)";
+    ctx.strokeText(text, cx, by - 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(text, cx, by - 2);
+    ctx.restore();
+  }
+
+  /** True when the given world position lies on a tile the viewer can see. */
+  private entityVisible(world: World, pos: Vec2): boolean {
+    if (!this.fog) return true;
+    const tile = world.map.worldToTile(pos);
+    return this.fog.visible(this.viewerPlayerId, tile.tx, tile.ty);
+  }
+}
+
+/** Trace a rounded-rectangle path (no fill/stroke); caller fills or strokes. */
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
 }
 
 /** True when a world point lies within an expanded viewport rectangle. */
@@ -235,12 +435,23 @@ function inView(
   return p.x >= view.x0 && p.x <= view.x1 && p.y >= view.y0 && p.y <= view.y1;
 }
 
+/** The render-time view of a drawable entity's def (unit or building). */
+type DrawableDef = { sprite: string } & OverlayDef;
+
 /** Resolve a drawable entity's def (unit or building) via its kind component. */
-function defFor(world: World, id: number): { sprite: string } | undefined {
+function defFor(world: World, id: number): DrawableDef | undefined {
   const uk = world.ecs.get(id, "unitKind");
-  if (uk) return getUnit(uk.defId);
+  if (uk) {
+    const u = getUnit(uk.defId);
+    if (!u) return undefined;
+    return { sprite: u.sprite, name: u.name, faction: u.faction, role: u.role };
+  }
   const bk = world.ecs.get(id, "buildingKind");
-  if (bk) return getBuilding(bk.defId);
+  if (bk) {
+    const b = getBuilding(bk.defId);
+    if (!b) return undefined;
+    return { sprite: b.sprite, name: b.name, faction: b.faction, category: b.category };
+  }
   return undefined;
 }
 
