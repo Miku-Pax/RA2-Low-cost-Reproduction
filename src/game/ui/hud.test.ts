@@ -1,0 +1,176 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { Hud } from "./hud";
+import { makeWorld } from "../sim/testutil";
+import { getBuilding } from "../data";
+import { queueBuilding, stepProduction, buildStatus } from "../sim/production";
+import type { GameWorld } from "../sim/world";
+import { TILE_SIZE } from "../../engine/types";
+
+/**
+ * The HUD is DOM-only, and the repo configures no browser test environment, so
+ * we drive it through a tiny hand-rolled `Document` that implements exactly the
+ * element surface `Hud` touches (style, text, class, title, disabled, the
+ * append/replaceChildren family, and click listeners). The fake records node
+ * identity and lets a test synthesize a click, which is all these tests need:
+ *   - the build palette must update INCREMENTALLY (same button nodes reused
+ *     every frame, never torn down and rebuilt), so a click never lands on a
+ *     detached node;
+ *   - a disabled button swallows its click; an enabled one fires `onBuild`.
+ */
+
+let nextId = 1;
+
+class FakeStyle {
+  cssText = "";
+  // Arbitrary style props the HUD sets (width, background, opacity, ...).
+  [key: string]: string;
+}
+
+class FakeElement {
+  readonly id = nextId++;
+  tagName: string;
+  className = "";
+  title = "";
+  disabled = false;
+  textContent = "";
+  readonly style = new FakeStyle();
+  children: FakeElement[] = [];
+  private readonly listeners = new Map<string, Array<() => void>>();
+
+  constructor(tag: string) {
+    this.tagName = tag;
+  }
+
+  append(...nodes: FakeElement[]): void {
+    this.children.push(...nodes);
+  }
+  appendChild(node: FakeElement): FakeElement {
+    this.children.push(node);
+    return node;
+  }
+  replaceChildren(...nodes: FakeElement[]): void {
+    this.children = [...nodes];
+  }
+  get childElementCount(): number {
+    return this.children.length;
+  }
+  addEventListener(type: string, handler: () => void): void {
+    const arr = this.listeners.get(type) ?? [];
+    arr.push(handler);
+    this.listeners.set(type, arr);
+  }
+  /** Test helper: fire a click (mirrors the browser's disabled gating). */
+  click(): void {
+    for (const h of this.listeners.get("click") ?? []) h();
+  }
+}
+
+class FakeDocument {
+  createElement(tag: string): FakeElement {
+    return new FakeElement(tag);
+  }
+}
+
+/** Build a world with a human yard (serial build queue) + full power. */
+function worldWithYard(credits = 5000): GameWorld {
+  const world = makeWorld(32, 32, credits);
+  const def = getBuilding("yard")!;
+  const id = world.ecs.create();
+  world.ecs.add(id, "transform", { pos: { x: 10.5 * TILE_SIZE, y: 10.5 * TILE_SIZE }, facing: 0 });
+  world.ecs.add(id, "buildingKind", { defId: "yard" });
+  world.ecs.add(id, "owner", { playerId: 0 });
+  world.ecs.add(id, "footprint", { w: def.footprint.w, h: def.footprint.h });
+  world.ecs.add(id, "production", { queue: [], progressMs: 0 });
+  world.players[0].power = { produced: 1000, consumed: 0 };
+  return world;
+}
+
+/** The mounted palette button nodes (the HUD defaults to the buildings tab). */
+function paletteButtons(hud: Hud): FakeElement[] {
+  // root children: [resLine, alerts, power, minimap, tabs, palette, ...]
+  const root = hud.root as unknown as FakeElement;
+  const palette = root.children.find((c) => c.className === "rt-hud-palette");
+  return (palette?.children ?? []) as FakeElement[];
+}
+
+function doc(): FakeDocument {
+  return new FakeDocument();
+}
+
+describe("Hud build palette (incremental update)", () => {
+  beforeEach(() => {
+    nextId = 1;
+  });
+
+  it("reuses the same button nodes across frames instead of rebuilding them", () => {
+    const hud = new Hud(doc() as unknown as Document);
+    const world = worldWithYard();
+
+    hud.update(world, 0, []);
+    const first = paletteButtons(hud);
+    expect(first.length).toBeGreaterThan(0);
+    const firstIds = first.map((b) => b.id);
+
+    // Advance many frames (as the render loop would), including while a build
+    // is queued and dripping. Node identity must stay stable throughout.
+    queueBuilding(world, 0, "power-plant");
+    for (let f = 0; f < 50; f++) {
+      stepProduction(world);
+      hud.update(world, 0, []);
+      const ids = paletteButtons(hud).map((b) => b.id);
+      expect(ids).toEqual(firstIds);
+    }
+  });
+
+  it("fires onBuild when an enabled building button is clicked", () => {
+    const hud = new Hud(doc() as unknown as Document);
+    const world = worldWithYard();
+    let built = "";
+    hud.setCallbacks({ onBuild: (defId) => (built = defId) });
+
+    hud.update(world, 0, []);
+    const plantBtn = paletteButtons(hud).find((b) => b.title === "power-plant");
+    expect(plantBtn).toBeDefined();
+    expect(plantBtn!.disabled).toBe(false);
+    plantBtn!.click();
+    expect(built).toBe("power-plant");
+  });
+
+  it("disables a building the player cannot afford and swallows its click", () => {
+    const hud = new Hud(doc() as unknown as Document);
+    const world = worldWithYard(100); // too poor for an 800-credit power plant
+    let built = "";
+    hud.setCallbacks({ onBuild: (defId) => (built = defId) });
+
+    hud.update(world, 0, []);
+    const plantBtn = paletteButtons(hud).find(
+      (b) => b.title === "Insufficient funds" || b.title === "power-plant",
+    );
+    expect(plantBtn).toBeDefined();
+    expect(plantBtn!.disabled).toBe(true);
+    plantBtn!.click(); // the fake's click still fires listeners...
+    // ...but the HUD's own guard (reads button.disabled) must drop it.
+    expect(built).toBe("");
+  });
+
+  it("shows live build % on the in-progress button and keeps it clickable-stable", () => {
+    const hud = new Hud(doc() as unknown as Document);
+    const world = worldWithYard();
+    hud.update(world, 0, []);
+    const before = paletteButtons(hud).find((b) => b.title === "power-plant")!;
+
+    queueBuilding(world, 0, "power-plant");
+    for (let i = 0; i < 90; i++) stepProduction(world); // ~1.5s of a 6s build
+    hud.update(world, 0, []);
+
+    // Same node (not rebuilt), now showing a percentage in its status line.
+    const after = paletteButtons(hud).find((b) => b.id === before.id)!;
+    expect(after).toBeDefined();
+    expect(buildStatus(world, 0).defId).toBe("power-plant");
+    const statusText = after.children
+      .flatMap((c) => c.children)
+      .map((c) => c.textContent)
+      .find((t) => /%$/.test(t));
+    expect(statusText).toMatch(/%$/);
+  });
+});

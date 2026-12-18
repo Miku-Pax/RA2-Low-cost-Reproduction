@@ -30,6 +30,8 @@ export interface AudioBindings {
   lowPower(): void;
   /** Could-not-afford alert. */
   insufficientFunds(): void;
+  /** A building finished and landed near the base. */
+  buildComplete(): void;
   /** Remove all bus subscriptions this binding installed. */
   dispose(): void;
 }
@@ -92,6 +94,7 @@ export function bindAudio(
     order: () => play("order"),
     lowPower: () => play("low-power"),
     insufficientFunds: () => play("insufficient-funds"),
+    buildComplete: () => play("build-complete"),
     dispose: () => {
       for (const u of unsubs) u();
     },

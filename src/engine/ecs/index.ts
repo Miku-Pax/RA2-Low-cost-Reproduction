@@ -25,8 +25,20 @@ export interface ProductionItem {
    * state). A ready item stays at the head of the queue and blocks the rest of
    * the queue until it is placed (buildings build serially). Units never set
    * this flag; they spawn immediately on completion.
+   *
+   * With auto-placement (buildings now land automatically near the base on
+   * completion), `ready` is only ever left set when auto-placement FAILED for
+   * lack of space: the item parks Ready and retries each tick until a tile
+   * frees up. On a successful landing the item leaves the queue immediately and
+   * never sits Ready.
    */
   ready?: boolean;
+  /**
+   * Building-only: set once a "no space to place" notification has been emitted
+   * for a parked (Ready-but-unplaced) building, so the view is alerted exactly
+   * once rather than every tick while the base stays full.
+   */
+  blockedNotified?: boolean;
 }
 
 /**

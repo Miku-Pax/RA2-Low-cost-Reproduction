@@ -40,6 +40,17 @@ export interface HudCallbacks {
 
 type TabId = "buildings" | "infantry" | "vehicles" | "aircraft";
 
+/** A cached build-palette button and the sub-elements {@link Hud} mutates. */
+interface PaletteEntry {
+  button: HTMLButtonElement;
+  /** Progress fill painted behind the label while building. */
+  fill: HTMLElement;
+  /** Status line: price or live build %. */
+  statusEl: HTMLElement;
+  /** Signature of the last applied visible state, to skip no-op DOM writes. */
+  state: string;
+}
+
 export class Hud {
   readonly root: HTMLElement;
   readonly minimapHost: HTMLElement;
@@ -58,6 +69,23 @@ export class Hud {
   private callbacks: HudCallbacks = {};
   private activeTab: TabId = "buildings";
   private paused = false;
+
+  /**
+   * Cached palette buttons keyed by defId. Buttons are created ONCE and reused
+   * every frame; {@link update} only mutates their dynamic bits (progress fill,
+   * status text, disabled/highlight state). This avoids the per-frame
+   * `replaceChildren()` rebuild that detached live DOM nodes mid-click and made
+   * clicks miss. The click listener is attached once at creation and reads the
+   * live `defId`, so it never goes stale.
+   */
+  private readonly paletteCache = new Map<string, PaletteEntry>();
+  /**
+   * The ordered list of defIds currently mounted in the palette, and the tab
+   * they belong to. When the tab changes we re-mount the matching cached
+   * buttons (creating any missing ones); within a tab the mounted set is stable
+   * so no DOM is added/removed per frame.
+   */
+  private paletteMounted: { tab: TabId; defIds: string[] } | null = null;
 
   constructor(private readonly doc: Document = document) {
     this.root = this.el("div", "rt-hud");
@@ -228,129 +256,191 @@ export class Hud {
     this.renderSelection(world, selection);
   }
 
+  /**
+   * Repaint the build palette WITHOUT rebuilding DOM every frame. The set of
+   * buttons for a tab is mounted once (and re-mounted only when the tab
+   * changes); each frame we just mutate the dynamic bits of cached buttons via
+   * {@link updatePaletteButton}. This keeps every button element stable so a
+   * click is never lost to a mid-frame `replaceChildren()` detaching the node.
+   */
   private renderPalette(
     world: World,
     playerId: number,
     faction: World["players"][number]["faction"],
   ): void {
-    this.paletteEl.replaceChildren();
+    // Resolve the ordered defId list for the active tab.
+    const defs: Array<{ id: string; name: string; cost: number }> = [];
+    if (this.activeTab === "buildings") {
+      for (const def of buildingsForFaction(faction)) {
+        defs.push({ id: def.id, name: def.name, cost: def.cost });
+      }
+    } else {
+      const tab = UNIT_TABS.find((t) => t.id === this.activeTab);
+      if (tab) {
+        for (const def of unitsForFaction(faction)) {
+          if (def.role === tab.role) defs.push({ id: def.id, name: def.name, cost: def.cost });
+        }
+      }
+    }
+
+    // (Re)mount the button set only when the tab (hence the defId list) changes.
+    const defIds = defs.map((d) => d.id);
+    const mounted = this.paletteMounted;
+    const sameSet =
+      mounted !== null &&
+      mounted.tab === this.activeTab &&
+      mounted.defIds.length === defIds.length &&
+      mounted.defIds.every((id, i) => id === defIds[i]);
+    if (!sameSet) {
+      const nodes: HTMLButtonElement[] = [];
+      for (const d of defs) nodes.push(this.ensurePaletteButton(d.id, d.name, d.cost).button);
+      this.paletteEl.replaceChildren(...nodes);
+      this.paletteMounted = { tab: this.activeTab, defIds };
+    }
+
+    // Per-frame: update the dynamic state of each mounted button only.
     if (this.activeTab === "buildings") {
       // Status of the single building in the serial construction queue (if any),
-      // used to drive the in-progress and Ready affordances on the icons.
+      // used to drive the in-progress affordance on the icons.
       const status = buildStatus(world, playerId);
-      for (const def of buildingsForFaction(faction)) {
-        // Buildings are gated by the shared buildability check so a button is
-        // only live when the build can actually start (or when it is the icon
-        // that is building / Ready); otherwise it greys out AND disables, and
-        // its tooltip explains why (prereq / funds / busy / no yard).
-        const verdict = buildability(world, playerId, def.id);
-        const building = status.defId === def.id;
-        this.paletteEl.appendChild(
-          this.paletteButton(def.id, def.name, def.cost, {
-            enabled: verdict.ok,
-            disabledReason: verdict.message,
-            progress: building && !status.ready ? status.progress : undefined,
-            ready: building && status.ready,
-          }),
-        );
+      for (const d of defs) {
+        const verdict = buildability(world, playerId, d.id);
+        const building = status.defId === d.id;
+        this.updatePaletteButton(d.id, d.cost, {
+          enabled: verdict.ok,
+          disabledReason: verdict.message,
+          progress: building ? status.progress : undefined,
+        });
       }
-      return;
-    }
-    const tab = UNIT_TABS.find((t) => t.id === this.activeTab);
-    if (!tab) return;
-    for (const def of unitsForFaction(faction)) {
-      if (def.role !== tab.role) continue;
-      this.paletteEl.appendChild(this.paletteButton(def.id, def.name, def.cost, { enabled: true }));
+    } else {
+      for (const d of defs) {
+        this.updatePaletteButton(d.id, d.cost, { enabled: true });
+      }
     }
   }
 
-  private paletteButton(
+  /**
+   * Create (once) and cache a palette button plus its mutable sub-elements. The
+   * click listener is attached here a single time; it reads the captured
+   * `defId` and the live `disabled` flag, so it keeps working for the whole
+   * match without being re-bound each frame.
+   */
+  private ensurePaletteButton(defId: string, name: string, cost: number): PaletteEntry {
+    const existing = this.paletteCache.get(defId);
+    if (existing) return existing;
+
+    const button = this.el("button") as HTMLButtonElement;
+    styleButton(button);
+    button.style.position = "relative";
+    button.style.overflow = "hidden";
+    // Tall enough for a two-line (wrapped) name plus the cost/status line so
+    // long names like "Advanced Power Plant" are never clipped in the 2-col grid.
+    button.style.minHeight = "46px";
+    button.style.padding = "4px 4px";
+    button.style.fontSize = "11px";
+    button.style.lineHeight = "1.1";
+
+    // Progress fill (left-to-right) painted behind the label while building.
+    const fill = this.el("div");
+    fill.style.cssText =
+      "position:absolute;left:0;top:0;bottom:0;background:rgba(80,160,255,0.45);pointer-events:none;width:0%;display:none;";
+    button.appendChild(fill);
+
+    // Two stacked lines: the full name (wraps / shrinks to fit) and a status
+    // line that always shows the price or the live build %.
+    const label = this.el("div");
+    label.style.cssText =
+      "position:relative;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;height:100%;";
+    const nameEl = this.el("div");
+    nameEl.textContent = name;
+    nameEl.style.cssText =
+      "font-size:10px;line-height:1.1;text-align:center;white-space:normal;overflow-wrap:anywhere;word-break:break-word;";
+    const statusEl = this.el("div");
+    statusEl.textContent = `$${cost}`;
+    statusEl.style.cssText = "font-size:11px;opacity:0.85;";
+    label.append(nameEl, statusEl);
+    button.appendChild(label);
+
+    button.addEventListener("click", () => {
+      if (button.disabled) return;
+      this.callbacks.onBuild?.(defId);
+    });
+
+    const entry: PaletteEntry = { button, fill, statusEl, state: "" };
+    this.paletteCache.set(defId, entry);
+    return entry;
+  }
+
+  /**
+   * Update only the dynamic bits of a cached palette button: the progress fill,
+   * the status line (price or build %), and the enabled/disabled styling +
+   * tooltip. A short `state` signature is cached per button so we skip writes
+   * when nothing changed, keeping per-frame DOM churn to zero in the common
+   * case.
+   */
+  private updatePaletteButton(
     defId: string,
-    name: string,
     cost: number,
     opts: {
       enabled: boolean;
       disabledReason?: string;
       /** Build progress 0..1 while this building is under construction. */
       progress?: number;
-      /** True when this building has finished building and awaits placement. */
-      ready?: boolean;
     },
-  ): HTMLButtonElement {
-    const { enabled, disabledReason, progress, ready } = opts;
-    const b = this.el("button") as HTMLButtonElement;
-    styleButton(b);
-    b.style.position = "relative";
-    b.style.overflow = "hidden";
-    // Tall enough for a two-line (wrapped) name plus the cost/status line so
-    // long names like "Advanced Power Plant" are never clipped in the 2-col grid.
-    b.style.minHeight = "46px";
-    b.style.padding = "4px 4px";
-    b.style.fontSize = "11px";
-    b.style.lineHeight = "1.1";
+  ): void {
+    const entry = this.paletteCache.get(defId);
+    if (!entry) return;
+    const { enabled, disabledReason, progress } = opts;
+    const pct = progress !== undefined ? Math.round(Math.min(1, Math.max(0, progress)) * 100) : -1;
+    // Signature of the visible state; skip all DOM writes when unchanged.
+    const sig = `${enabled ? 1 : 0}|${pct}|${disabledReason ?? ""}`;
+    if (entry.state === sig) return;
+    entry.state = sig;
 
-    // Progress fill (left-to-right) painted behind the label while building.
+    const { button, fill, statusEl } = entry;
     if (progress !== undefined) {
-      const fill = this.el("div");
-      fill.style.cssText =
-        "position:absolute;left:0;top:0;bottom:0;background:rgba(80,160,255,0.45);pointer-events:none;";
-      fill.style.width = `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%`;
-      b.appendChild(fill);
-    }
-
-    // Two stacked lines: the full name (wraps / shrinks to fit) and a status
-    // line that always shows the price, build %, or a bold READY prompt.
-    const label = this.el("div");
-    label.style.cssText =
-      "position:relative;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;height:100%;";
-
-    const nameEl = this.el("div");
-    nameEl.textContent = name;
-    nameEl.style.cssText =
-      "font-size:10px;line-height:1.1;text-align:center;white-space:normal;overflow-wrap:anywhere;word-break:break-word;";
-
-    const statusEl = this.el("div");
-    if (ready) {
-      statusEl.textContent = "READY \u25B6";
-      statusEl.style.cssText = "font-size:11px;font-weight:bold;color:#ffd54a;letter-spacing:0.5px;";
-    } else if (progress !== undefined) {
-      statusEl.textContent = `${Math.round(progress * 100)}%`;
-      statusEl.style.cssText = "font-size:11px;opacity:0.9;";
+      fill.style.display = "block";
+      fill.style.width = `${pct}%`;
+      statusEl.textContent = `${pct}%`;
+      statusEl.style.opacity = "0.9";
+      statusEl.style.color = "";
     } else {
+      fill.style.display = "none";
+      fill.style.width = "0%";
       statusEl.textContent = `$${cost}`;
-      statusEl.style.cssText = "font-size:11px;opacity:0.85;";
+      statusEl.style.opacity = "0.85";
+      statusEl.style.color = "";
     }
-    label.append(nameEl, statusEl);
-    b.appendChild(label);
 
-    if (ready) {
-      // Highlight the Ready building so the player sees it can be placed.
-      b.style.opacity = "1";
-      b.style.borderColor = "#ffd54a";
-      b.style.boxShadow = "0 0 6px 1px rgba(255,213,74,0.8)";
-      b.style.background = "#4a5a2a";
-      b.disabled = false;
-      b.title = "Ready - click to place";
+    if (progress !== undefined) {
+      // The building currently under construction: keep its icon live and show
+      // it is working (clicking it is a no-op; it auto-lands when ready).
+      button.style.opacity = "1";
+      button.style.borderColor = "#3a5";
+      button.style.boxShadow = "";
+      button.style.background = "#263";
+      button.style.cursor = "pointer";
+      button.disabled = false;
+      button.title = "Building...";
     } else if (enabled) {
-      b.style.opacity = "1";
-      b.disabled = false;
-      b.title = progress !== undefined ? "Building..." : defId;
+      button.style.opacity = "1";
+      button.style.borderColor = "#3a5";
+      button.style.boxShadow = "";
+      button.style.background = "#263";
+      button.style.cursor = "pointer";
+      button.disabled = false;
+      button.title = defId;
     } else {
       // Genuinely disabled: greyed, non-interactive, tooltip explains why. We
-      // also set `disabled` so the browser blocks the click entirely (the prior
-      // opacity-only gating was easy to miss / override).
-      b.style.opacity = "0.4";
-      b.style.borderColor = "#555";
-      b.style.background = "#2a2a2a";
-      b.style.cursor = "not-allowed";
-      b.disabled = true;
-      b.title = disabledReason ?? "Unavailable";
+      // also set `disabled` so the browser blocks the click entirely.
+      button.style.opacity = "0.4";
+      button.style.borderColor = "#555";
+      button.style.background = "#2a2a2a";
+      button.style.boxShadow = "";
+      button.style.cursor = "not-allowed";
+      button.disabled = true;
+      button.title = disabledReason ?? "Unavailable";
     }
-    b.addEventListener("click", () => {
-      if (b.disabled) return;
-      this.callbacks.onBuild?.(defId);
-    });
-    return b;
   }
 
   /** Render the production queue of the first selected producing building. */
