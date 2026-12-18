@@ -16,6 +16,20 @@ export interface SimEvents {
   buildingPlaced: { id: EntityId; playerId: number; at: TileCoord };
   creditsChanged: { playerId: number; credits: number; delta: number };
   productionComplete: { building: EntityId; defId: string; unit: EntityId };
+  /**
+   * A finished building was auto-placed near the player's base (building
+   * construction now lands automatically instead of waiting for the player to
+   * position it). The view turns this into a landing animation, an alert and a
+   * build-complete cue. `at` is the footprint origin tile.
+   */
+  buildingAutoPlaced: { id: EntityId; playerId: number; defId: string; at: TileCoord };
+  /**
+   * A finished building could NOT be auto-placed because no legal tile exists
+   * near the base. The item stays parked and retries each tick; the view raises
+   * a "no space" alert (throttled) so the player is never left guessing. Emitted
+   * once per blocked building (not every tick).
+   */
+  buildPlacementBlocked: { building: EntityId; playerId: number; defId: string };
   resourceDepleted: { at: TileCoord };
   /** A weapon fired a shot (combat). `kind` is the projectile/weapon class. */
   weaponFired: { attacker: EntityId; kind: string };
