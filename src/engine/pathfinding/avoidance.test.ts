@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { len } from "../math/vec";
+import type { Vec2 } from "../types";
 import {
   DEFAULT_AVOIDANCE,
   obstacleAvoid,
@@ -84,6 +85,70 @@ describe("steer", () => {
     const dir = steer(self, 8, { x: 1, y: 0 }, neighbors, []);
     expect(dir.y).toBeCloseTo(0);
     expect(dir.x).toBeGreaterThan(0);
+    expect(len(dir)).toBeCloseTo(1);
+  });
+});
+
+// --- FEAT-002: firm (stationary) neighbours + caller-supplied bias ---
+
+const RADIUS = 12;
+
+describe("separation (firm/stationary neighbours)", () => {
+  it("yields a net away vector from a dense cluster", () => {
+    const self: Vec2 = { x: 100, y: 100 };
+    // A tight cluster all to the right of self.
+    const neighbors: Neighbor[] = [
+      { pos: { x: 108, y: 100 }, radius: RADIUS },
+      { pos: { x: 110, y: 104 }, radius: RADIUS },
+      { pos: { x: 110, y: 96 }, radius: RADIUS },
+    ];
+    const away = separation(self, RADIUS, neighbors, DEFAULT_AVOIDANCE.neighborRange);
+    // Net push should be away from the cluster (to the left, -x).
+    expect(away.x).toBeLessThan(0);
+    expect(len(away)).toBeGreaterThan(0);
+  });
+
+  it("pushes harder away from a firm (stationary) neighbour than a moving one", () => {
+    const self: Vec2 = { x: 100, y: 100 };
+    const soft: Neighbor[] = [{ pos: { x: 112, y: 100 }, radius: RADIUS }];
+    const firm: Neighbor[] = [{ pos: { x: 112, y: 100 }, radius: RADIUS, firm: true }];
+    const softPush = separation(self, RADIUS, soft, DEFAULT_AVOIDANCE.neighborRange);
+    const firmPush = separation(self, RADIUS, firm, DEFAULT_AVOIDANCE.neighborRange);
+    expect(len(firmPush)).toBeGreaterThan(len(softPush));
+  });
+});
+
+describe("steer (bias tie-break + firm neighbours)", () => {
+  it("path-following dominates when neighbours are far away", () => {
+    const self: Vec2 = { x: 100, y: 100 };
+    const desired: Vec2 = { x: 1, y: 0 }; // head east
+    const far: Neighbor[] = [{ pos: { x: 400, y: 400 }, radius: RADIUS }];
+    const dir = steer(self, RADIUS, desired, far);
+    // Essentially pointing east.
+    expect(dir.x).toBeGreaterThan(0.95);
+    expect(Math.abs(dir.y)).toBeLessThan(0.1);
+  });
+
+  it("a coincident neighbour plus a bias moves along the bias", () => {
+    const self: Vec2 = { x: 100, y: 100 };
+    const desired: Vec2 = { x: 0, y: 0 }; // no path pull
+    const coincident: Neighbor[] = [{ pos: { x: 100, y: 100 }, radius: RADIUS }];
+    const bias: Vec2 = { x: 0, y: 1 }; // nudge south
+    const dir = steer(self, RADIUS, desired, coincident, [], DEFAULT_AVOIDANCE, bias);
+    expect(dir.y).toBeGreaterThan(0.9);
+    expect(Math.abs(dir.x)).toBeLessThan(0.1);
+  });
+
+  it("deflects off the straight path to pass a firm neighbour, guided by bias", () => {
+    const self: Vec2 = { x: 100, y: 100 };
+    const desired: Vec2 = { x: 1, y: 0 }; // want to go east
+    // A parked unit directly ahead on the path.
+    const blocker: Neighbor[] = [{ pos: { x: 118, y: 100 }, radius: RADIUS, firm: true }];
+    // A tiny perpendicular bias decides which side to pass on.
+    const bias: Vec2 = { x: 0, y: 0.3 };
+    const dir = steer(self, RADIUS, desired, blocker, [], DEFAULT_AVOIDANCE, bias);
+    // Should deflect off the straight-east line (gain a y component).
+    expect(Math.abs(dir.y)).toBeGreaterThan(0.05);
     expect(len(dir)).toBeCloseTo(1);
   });
 });

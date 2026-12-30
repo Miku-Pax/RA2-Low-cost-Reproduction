@@ -16,7 +16,23 @@ import { add, len, normalize, scale, sub } from "../math/vec";
 export interface Neighbor {
   pos: Vec2;
   radius: number;
+  /**
+   * A stationary (path-less) neighbour. Such a neighbour will not move out of
+   * the way on its own, so the mover must steer around it: separation treats a
+   * firm neighbour with a larger effective radius and a stronger push so the
+   * mover commits to a detour instead of stalling against a parked unit.
+   */
+  firm?: boolean;
 }
+
+/**
+ * Extra separation radius (in pixels) added around a firm/stationary neighbour
+ * so a mover gives a parked unit a wider berth and reliably steers around it
+ * rather than pressing into its tile.
+ */
+const FIRM_MARGIN = 3;
+/** Separation push multiplier applied to a firm neighbour. */
+const FIRM_PUSH = 1.6;
 
 export interface AvoidanceConfig {
   /** Weight of the desired path direction. */
@@ -52,15 +68,18 @@ export function separation(
     const away = sub(self, n.pos);
     const d = len(away);
     if (d >= range) continue;
-    const minDist = selfRadius + n.radius;
+    // A stationary neighbour gets a wider berth so the mover routes around it.
+    const minDist = selfRadius + n.radius + (n.firm ? FIRM_MARGIN : 0);
     if (d <= 1e-6) {
-      // Perfectly coincident: skip; caller may add a deterministic jitter.
+      // Perfectly coincident: skip; caller supplies a deterministic bias
+      // (see `steer`) so two stacked units still push apart predictably.
       continue;
     }
     // Strength grows as units overlap; falls off to zero at `range`.
     const overlap = Math.max(0, minDist - d);
     const falloff = overlap > 0 ? overlap / minDist + 0.25 : (range - d) / range;
-    acc = add(acc, scale(normalize(away), falloff));
+    const push = n.firm ? falloff * FIRM_PUSH : falloff;
+    acc = add(acc, scale(normalize(away), push));
   }
   return acc;
 }
@@ -86,6 +105,12 @@ export function obstacleAvoid(
  * steering direction. Returns the desired direction normalized; if all
  * influences cancel out it returns the normalized desired path direction (or a
  * zero vector when even that is zero).
+ *
+ * `bias` is a small caller-supplied nudge (e.g. a perpendicular tie-break)
+ * blended in alongside the other influences. The engine layer must stay free of
+ * RNG, so when two units sit coincident the sim layer passes a deterministic
+ * bias (derived from `world.rng`) to break the symmetry instead of the engine
+ * calling `Math.random`.
  */
 export function steer(
   self: Vec2,
@@ -94,6 +119,7 @@ export function steer(
   neighbors: readonly Neighbor[],
   obstacles: readonly Vec2[] = [],
   config: AvoidanceConfig = DEFAULT_AVOIDANCE,
+  bias: Vec2 = { x: 0, y: 0 },
 ): Vec2 {
   const path = scale(normalize(desiredDir), config.pathWeight);
   const sep = scale(
@@ -104,9 +130,13 @@ export function steer(
     obstacleAvoid(self, obstacles, config.neighborRange),
     config.obstacleWeight,
   );
-  const blended = add(add(path, sep), obs);
+  const blended = add(add(add(path, sep), obs), bias);
   if (len(blended) <= 1e-6) {
-    return normalize(desiredDir);
+    // Everything cancelled: fall back to the path direction, or the bias alone
+    // when even that is zero (e.g. two perfectly coincident units).
+    const fallback = normalize(desiredDir);
+    if (len(fallback) > 1e-6) return fallback;
+    return normalize(bias);
   }
   return normalize(blended);
 }
