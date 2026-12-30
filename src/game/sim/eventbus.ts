@@ -17,17 +17,24 @@ export interface SimEvents {
   creditsChanged: { playerId: number; credits: number; delta: number };
   productionComplete: { building: EntityId; defId: string; unit: EntityId };
   /**
-   * A finished building was auto-placed near the player's base (building
-   * construction now lands automatically instead of waiting for the player to
-   * position it). The view turns this into a landing animation, an alert and a
-   * build-complete cue. `at` is the footprint origin tile.
+   * A human building finished its drip-charge and is now PARKED at the head of
+   * the yard queue in the "Ready" state (classic RA manual placement): it does
+   * NOT auto-land. The view lights up the READY affordance and lets the player
+   * pick a tile; placement happens via the `placeReadyBuilding` command. Emitted
+   * once, on the drip -> Ready transition.
+   */
+  buildingReady: { building: EntityId; playerId: number; defId: string };
+  /**
+   * A finished building was auto-placed near the player's base. Retained for the
+   * view layer and legacy listeners; no longer emitted by the human construction
+   * queue (which now parks Ready and waits for a `placeReadyBuilding` command).
+   * `at` is the footprint origin tile.
    */
   buildingAutoPlaced: { id: EntityId; playerId: number; defId: string; at: TileCoord };
   /**
    * A finished building could NOT be auto-placed because no legal tile exists
-   * near the base. The item stays parked and retries each tick; the view raises
-   * a "no space" alert (throttled) so the player is never left guessing. Emitted
-   * once per blocked building (not every tick).
+   * near the base. Retained for legacy listeners; the human construction queue
+   * no longer auto-places, so this is no longer emitted by it.
    */
   buildPlacementBlocked: { building: EntityId; playerId: number; defId: string };
   resourceDepleted: { at: TileCoord };
