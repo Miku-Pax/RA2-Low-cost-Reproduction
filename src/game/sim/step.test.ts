@@ -103,7 +103,7 @@ describe("sim tick order + command application", () => {
     expect(built.length).toBe(1);
   });
 
-  it("human build flow: queueProduction(building) drip-builds then AUTO-lands near the base", () => {
+  it("human build flow: queueProduction(building) drip-builds then PARKS Ready and places on command", () => {
     const world = makeWorld(32, 32, 5000);
     const yard = addYard(world, 0, 10, 10);
     // Yard hosts the serial building queue (as a deployed yard would).
@@ -111,9 +111,9 @@ describe("sim tick order + command application", () => {
     world.players[0].power = { produced: 1000, consumed: 0 };
     const sim = createSim(world);
 
-    let autoPlaced = 0;
-    world.events.on("buildingAutoPlaced", (e) => {
-      if (e.defId === "power-plant" && e.playerId === 0) autoPlaced++;
+    let ready = 0;
+    world.events.on("buildingReady", (e) => {
+      if (e.defId === "power-plant" && e.playerId === 0) ready++;
     });
 
     // A building defId sent as queueProduction routes to the serial yard queue.
@@ -127,22 +127,32 @@ describe("sim tick order + command application", () => {
       world.ecs.query("buildingKind").filter((e) => world.ecs.get(e, "buildingKind")!.defId === "power-plant"),
     ).toHaveLength(0);
 
-    // Drive to completion: the finished building auto-lands and frees the queue.
+    // Drive past completion: the finished building PARKS Ready (no auto-land).
     sim.run(500);
-    expect(autoPlaced).toBe(1);
+    expect(ready).toBe(1);
+    expect(
+      world.ecs.query("buildingKind").filter((e) => world.ecs.get(e, "buildingKind")!.defId === "power-plant"),
+    ).toHaveLength(0);
+    expect(world.ecs.get(yard, "production")!.queue[0]?.ready).toBe(true);
+
+    // Cost drip-charged exactly once by now.
+    const plant = getBuilding("power-plant")!;
+    expect(world.players[0].credits).toBeCloseTo(5000 - plant.cost, 0);
+    const creditsReady = world.players[0].credits;
+
+    // The player places it via the command path: spawns, frees the queue, no 2nd charge.
+    world.submit({ t: "placeReadyBuilding", playerId: 0, building: yard, defId: "power-plant", at: { tx: 14, ty: 14 } });
+    sim.step();
     expect(
       world.ecs.query("buildingKind").filter((e) => world.ecs.get(e, "buildingKind")!.defId === "power-plant"),
     ).toHaveLength(1);
     expect(world.ecs.get(yard, "production")!.queue).toHaveLength(0);
+    expect(world.players[0].credits).toBe(creditsReady);
 
-    // Cost drip-charged exactly once; the auto-landing did NOT charge again.
-    const plant = getBuilding("power-plant")!;
-    expect(world.players[0].credits).toBeCloseTo(5000 - plant.cost, 0);
-
-    // No further spend after it lands.
+    // No further spend after it lands and no repeated Ready event.
     const creditsAfter = world.players[0].credits;
     sim.run(120);
     expect(world.players[0].credits).toBe(creditsAfter);
-    expect(autoPlaced).toBe(1);
+    expect(ready).toBe(1);
   });
 });

@@ -168,9 +168,9 @@ export interface BuildStatus {
   /** Build progress 0..1 (1 when Ready). */
   progress: number;
   /**
-   * True once the drip is done. With auto-placement a finished building lands
-   * immediately and leaves the queue, so this is only ever observed as `true`
-   * while the building is PARKED waiting for space to free up near the base.
+   * True once the drip is done. A finished human building PARKS at the head of
+   * the queue in the Ready state (classic RA manual placement) and stays there
+   * until the player places it via `placeReadyBuilding` or cancels it.
    */
   ready: boolean;
 }
@@ -364,12 +364,12 @@ export interface Buildability {
  * construction queue, and the cost is affordable.
  *
  * Space is NOT checked here: a building is queued and drip-charged first, then
- * auto-lands near the base on completion, so legal space is resolved at landing
- * time ({@link findPlacementTile}) rather than at queue time.
+ * placed by the player once Ready, so legal space is resolved at placement time
+ * ({@link canPlaceBuilding}) rather than at queue time.
  *
  * NOTE: when `defId` is the building currently in the queue (in progress or
- * parked waiting for space) this returns `ok: true` so the HUD keeps that icon
- * live and a click is a no-op rather than queuing a duplicate.
+ * parked Ready awaiting placement) this returns `ok: true` so the HUD keeps that
+ * icon live and a click is a no-op rather than queuing a duplicate.
  */
 export function buildability(world: World, playerId: number, defId: string): Buildability {
   const def = getBuilding(defId);
@@ -611,10 +611,10 @@ function nearestFreeTile(world: World, from: TileCoord, domain: Domain): TileCoo
 /**
  * Advance all production queues one tick. For each building with a non-empty
  * queue, progress the head item, charging credits incrementally and holding on
- * insufficient funds. On completion a unit is spawned (for unit defs) or the
- * building auto-lands near the base (for building defs, via {@link tryAutoPlace},
- * with no second charge); the item is removed and the next begins. A building
- * that cannot find space stays parked and retries each tick.
+ * insufficient funds. On completion a unit is spawned (for unit defs) and leaves
+ * the queue, while a building is marked Ready and PARKS at the head of the queue
+ * (classic RA manual placement): it emits `buildingReady` and waits for a
+ * `placeReadyBuilding` command. It never auto-lands and never re-charges.
  */
 export function stepProduction(world: World): void {
   for (const building of world.ecs.query("production")) {
@@ -635,12 +635,11 @@ export function stepProduction(world: World): void {
       continue;
     }
 
-    // A building that finished its drip but could not find space sits Ready at
-    // the head of the queue. It must not advance or re-charge; instead it RETRIES
-    // auto-placement every tick, so it lands the moment a tile frees up.
+    // A building that finished its drip sits Ready at the head of the queue
+    // (classic RA manual placement). It must not advance or re-charge; it simply
+    // waits for a `placeReadyBuilding` command, so there is nothing to do here.
     if (item.ready) {
       prod.progressMs = def.buildTimeMs;
-      tryAutoPlace(world, building, owner.playerId, item);
       continue;
     }
 
@@ -674,54 +673,20 @@ export function stepProduction(world: World): void {
         prod.queue.shift();
         prod.progressMs = prod.queue.length > 0 ? prod.queue[0].spentMs : 0;
       } else {
-        // Buildings land AUTOMATICALLY near the base on completion (the player
-        // no longer positions them). The cost was already drip-charged over the
-        // build time, so the landing must not charge again. Mark the item Ready
-        // (drip done) and attempt placement; `tryAutoPlace` either lands it and
-        // frees the queue, or leaves it parked Ready to retry next tick.
+        // Buildings do NOT auto-land (classic RA manual placement). The cost was
+        // already drip-charged over the build time, so placement must not charge
+        // again. Mark the item Ready (drip done) and PARK it at the head of the
+        // queue; it waits for a `placeReadyBuilding` command. Emit one-shot
+        // `buildingReady` so the view can light up the READY affordance.
         if (!item.ready) {
           item.ready = true;
           prod.progressMs = def.buildTimeMs;
           world.events.emit("productionComplete", { building, defId: def.id, unit: 0 });
-          tryAutoPlace(world, building, owner.playerId, item);
+          world.events.emit("buildingReady", { building, playerId: owner.playerId, defId: def.id });
         }
       }
     }
   }
-}
-
-/**
- * Attempt to auto-land a finished (drip-charged, Ready) building near the
- * player's base. On success the building entity is spawned WITHOUT charging
- * again (cost was paid over the build time), the item leaves the head of the
- * serial queue, and `buildingAutoPlaced` is emitted so the view can play a
- * landing animation / alert / cue. On failure (no legal tile within the build
- * radius) the item stays parked Ready to retry next tick, and `buildPlacementBlocked`
- * is emitted exactly once (tracked via `item.blockedNotified`) so the player
- * gets a single clear "no space" prompt instead of a per-tick spam.
- */
-function tryAutoPlace(
-  world: World,
-  building: EntityId,
-  playerId: number,
-  item: ProductionItem,
-): void {
-  const prod = world.ecs.get(building, "production");
-  if (!prod || prod.queue[0] !== item) return;
-  const at = findPlacementTile(world, playerId, item.defId);
-  if (!at) {
-    if (!item.blockedNotified) {
-      item.blockedNotified = true;
-      world.events.emit("buildPlacementBlocked", { building, playerId, defId: item.defId });
-    }
-    return;
-  }
-  const placed = placeBuilding(world, playerId, item.defId, at);
-  if (placed === 0) return; // validated by findPlacementTile, but stay safe.
-  // Landed: free the serial building queue for the next structure.
-  prod.queue.shift();
-  prod.progressMs = prod.queue.length > 0 ? prod.queue[0].spentMs : 0;
-  world.events.emit("buildingAutoPlaced", { id: placed, playerId, defId: item.defId, at });
 }
 
 function finishItem(world: World, building: EntityId, playerId: number, unit: UnitDef): void {

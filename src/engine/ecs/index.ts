@@ -22,21 +22,18 @@ export interface ProductionItem {
   /**
    * Building-only: set true once the item has finished its build-time drip and
    * is waiting for the player to place it on the map (classic RA "Ready"
-   * state). A ready item stays at the head of the queue and blocks the rest of
-   * the queue until it is placed (buildings build serially). Units never set
-   * this flag; they spawn immediately on completion.
-   *
-   * With auto-placement (buildings now land automatically near the base on
-   * completion), `ready` is only ever left set when auto-placement FAILED for
-   * lack of space: the item parks Ready and retries each tick until a tile
-   * frees up. On a successful landing the item leaves the queue immediately and
-   * never sits Ready.
+   * state). A ready item stays PARKED at the head of the queue and blocks the
+   * rest of the queue until it is placed (via `placeReadyBuilding`) or cancelled
+   * (buildings build serially). Units never set this flag; they spawn
+   * immediately on completion. Persisted in the ECS snapshot so save/load keeps
+   * the Ready state.
    */
   ready?: boolean;
   /**
-   * Building-only: set once a "no space to place" notification has been emitted
-   * for a parked (Ready-but-unplaced) building, so the view is alerted exactly
-   * once rather than every tick while the base stays full.
+   * Building-only: retained for save/load compatibility. Previously set once a
+   * "no space to place" notification had been emitted for an auto-placed
+   * building; the human construction queue no longer auto-places, so this is no
+   * longer written.
    */
   blockedNotified?: boolean;
 }

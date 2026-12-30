@@ -289,3 +289,72 @@ describe("Hud unit palette (progress + greying)", () => {
     expect(statusText).toMatch(/%$/);
   });
 });
+
+/** Status-line text of a palette button (the last content row). */
+function statusTextOf(btn: FakeElement): string {
+  const texts = btn.children
+    .flatMap((c) => c.children)
+    .map((c) => c.textContent)
+    .filter((t) => t.length > 0);
+  return texts[texts.length - 1] ?? "";
+}
+
+/** Drive the yard's serial build queue to the parked READY state. */
+function driveToReady(world: GameWorld, defId: string): void {
+  queueBuilding(world, 0, defId);
+  // Run until the building parks READY (plenty of headroom for any build time).
+  for (let i = 0; i < 2000 && !buildStatus(world, 0).ready; i++) stepProduction(world);
+  expect(buildStatus(world, 0).ready).toBe(true);
+}
+
+describe("Hud build palette READY / PLACING affordance (FEAT-004)", () => {
+  beforeEach(() => {
+    nextId = 1;
+  });
+
+  it("shows READY on the parked building's button without re-mounting it", () => {
+    const hud = new Hud(doc() as unknown as Document);
+    const world = worldWithYard();
+    hud.update(world, 0, []);
+    const before = paletteButtons(hud).find((b) => b.title === "power-plant")!;
+    expect(before).toBeDefined();
+
+    driveToReady(world, "power-plant");
+    hud.update(world, 0, []);
+
+    // Same node (regression: the button must NOT disappear / be rebuilt).
+    const after = paletteButtons(hud).find((b) => b.id === before.id);
+    expect(after).toBeDefined();
+    expect(after!.disabled).toBe(false);
+    expect(statusTextOf(after!)).toBe("READY");
+  });
+
+  it("switches the label to PLACING when the view sets the placing defId, button stays mounted + clickable", () => {
+    const hud = new Hud(doc() as unknown as Document);
+    const world = worldWithYard();
+    hud.update(world, 0, []);
+    const id = paletteButtons(hud).find((b) => b.title === "power-plant")!.id;
+
+    driveToReady(world, "power-plant");
+    hud.setPlacing("power-plant");
+    hud.update(world, 0, []);
+
+    const btn = paletteButtons(hud).find((b) => b.id === id)!;
+    expect(btn).toBeDefined();
+    expect(btn.disabled).toBe(false);
+    expect(statusTextOf(btn)).toBe("PLACING");
+
+    // A click still reaches onBuild while placing (clicking again cancels).
+    let built = "";
+    hud.setCallbacks({ onBuild: (defId) => (built = defId) });
+    btn.click();
+    expect(built).toBe("power-plant");
+
+    // Clearing the placing flag returns the label to READY on the same node.
+    hud.setPlacing(null);
+    hud.update(world, 0, []);
+    const same = paletteButtons(hud).find((b) => b.id === id)!;
+    expect(same.id).toBe(id);
+    expect(statusTextOf(same)).toBe("READY");
+  });
+});
