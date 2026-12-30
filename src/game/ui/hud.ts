@@ -98,6 +98,14 @@ export class Hud {
   private callbacks: HudCallbacks = {};
   private activeTab: TabId = "buildings";
   private paused = false;
+  /**
+   * The building defId the view currently has in manual placement mode, or null
+   * when not placing. Set via {@link setPlacing} by the host (MatchView) so the
+   * palette can show a PLACING affordance on that icon. Null-safe and additive;
+   * it never rebuilds or re-mounts buttons, so the button for the placed defId
+   * stays present and clickable (regression: "button disappears" bug).
+   */
+  private placingDefId: string | null = null;
   /** Optional atlas icon source for build-palette thumbnails (host-wired). */
   private iconResolver: IconResolver | null = null;
 
@@ -203,6 +211,16 @@ export class Hud {
 
   setCallbacks(cb: HudCallbacks): void {
     this.callbacks = cb;
+  }
+
+  /**
+   * Tell the HUD which building defId is in manual placement mode (or `null`
+   * when none). The matching palette button shows a PLACING affordance; it is
+   * never removed or re-mounted, so it stays visible and clickable throughout
+   * placement (clicking it again, or Esc, cancels). Additive and null-safe.
+   */
+  setPlacing(defId: string | null): void {
+    this.placingDefId = defId;
   }
 
   /**
@@ -389,11 +407,16 @@ export class Hud {
       const status = buildStatus(world, playerId);
       for (const d of defs) {
         const verdict = buildability(world, playerId, d.id);
-        const building = status.defId === d.id;
+        const isThis = status.defId === d.id;
+        const ready = isThis && status.ready;
         this.updatePaletteButton(d.id, d.cost, {
           enabled: verdict.ok,
           disabledReason: verdict.message,
-          progress: building ? status.progress : undefined,
+          // A READY building parks at progress 1 awaiting placement; don't draw
+          // it as an in-progress fill, show the READY/PLACING affordance instead.
+          progress: isThis && !ready ? status.progress : undefined,
+          ready,
+          placing: this.placingDefId === d.id,
         });
       }
     } else {
@@ -525,19 +548,31 @@ export class Hud {
       disabledReason?: string;
       /** Build progress 0..1 while this building is under construction. */
       progress?: number;
+      /** True when this building finished and is parked READY awaiting placement. */
+      ready?: boolean;
+      /** True when the view currently has this building in placement mode. */
+      placing?: boolean;
     },
   ): void {
     const entry = this.paletteCache.get(defId);
     if (!entry) return;
-    const { enabled, disabledReason, progress } = opts;
+    const { enabled, disabledReason, progress, ready, placing } = opts;
     const pct = progress !== undefined ? Math.round(Math.min(1, Math.max(0, progress)) * 100) : -1;
     // Signature of the visible state; skip all DOM writes when unchanged.
-    const sig = `${enabled ? 1 : 0}|${pct}|${disabledReason ?? ""}`;
+    const sig = `${enabled ? 1 : 0}|${pct}|${ready ? 1 : 0}|${placing ? 1 : 0}|${disabledReason ?? ""}`;
     if (entry.state === sig) return;
     entry.state = sig;
 
     const { button, fill, statusEl } = entry;
-    if (progress !== undefined) {
+    if (ready) {
+      // Parked READY (or actively placing): the icon stays live and labelled so
+      // the player knows to click it and position the building.
+      fill.style.display = "none";
+      fill.style.width = "0%";
+      statusEl.textContent = placing ? "PLACING" : "READY";
+      statusEl.style.opacity = "1";
+      statusEl.style.color = "#8affdf";
+    } else if (progress !== undefined) {
       fill.style.display = "block";
       fill.style.width = `${pct}%`;
       statusEl.textContent = `${pct}%`;
@@ -551,7 +586,19 @@ export class Hud {
       statusEl.style.color = "";
     }
 
-    if (progress !== undefined) {
+    if (ready) {
+      // READY / PLACING: keep the icon fully live and clickable (click to enter
+      // placement, click again or Esc to cancel). Never disabled, never removed.
+      button.style.opacity = "1";
+      button.style.borderColor = SKIN.accent;
+      button.style.boxShadow = placing
+        ? "inset 0 0 10px rgba(138,255,223,0.75)"
+        : "inset 0 0 8px rgba(138,255,223,0.55)";
+      button.style.background = `linear-gradient(180deg,#3d6f63,#1e4b42)`;
+      button.style.cursor = "pointer";
+      button.disabled = false;
+      button.title = placing ? "Placing: click map to build, Esc to cancel" : "Ready - click to place";
+    } else if (progress !== undefined) {
       // The building currently under construction: keep its icon live and show
       // it is working (clicking it is a no-op; it auto-lands when ready).
       button.style.opacity = "1";
