@@ -406,6 +406,88 @@ export function buildability(world: World, playerId: number, defId: string): Bui
   return { ok: true };
 }
 
+/**
+ * Map a unit role to the {@link ProducibleKind} a factory must list in its
+ * `produces` array to build it. Mirrors the host's `findFactoryFor` so the HUD
+ * (greying + progress) and the command path agree on what counts as a factory.
+ */
+const ROLE_TO_KIND: Record<string, string> = {
+  infantry: "infantry",
+  vehicle: "vehicle",
+  aircraft: "aircraft",
+  ship: "ship",
+  harvester: "vehicle",
+  mcv: "vehicle",
+};
+
+/**
+ * The player's first live factory able to produce units of `role`: a building
+ * with a production queue, owned by the player, whose def `produces` the matching
+ * {@link ProducibleKind}. Returns 0 when the player owns no such factory.
+ */
+export function factoryForRole(world: World, playerId: number, role: string): EntityId {
+  const kind = ROLE_TO_KIND[role] ?? "infantry";
+  for (const e of world.ecs.query("production", "owner", "buildingKind")) {
+    if (world.ecs.get(e, "owner")!.playerId !== playerId) continue;
+    const def = getBuilding(world.ecs.get(e, "buildingKind")!.defId);
+    if (def?.produces?.includes(kind as never)) return e;
+  }
+  return 0;
+}
+
+/**
+ * Live production state of a unit for the build palette: whether the player can
+ * START producing it right now (`ok` + a player-facing `message` when blocked),
+ * and the progress 0..1 of that unit if it currently sits at the HEAD of a
+ * factory's queue (undefined when it is not actively producing).
+ *
+ * This is the unit-side counterpart of {@link buildability} + {@link buildStatus}
+ * (which only cover the yard's building queue). Blocking order mirrors the
+ * building path: definition exists, a capable factory exists, prerequisites are
+ * met, and the cost is affordable.
+ */
+export interface UnitBuildState {
+  ok: boolean;
+  reason?: BuildBlock;
+  message?: string;
+  /** 0..1 progress when this unit is the head item of a factory queue. */
+  progress?: number;
+}
+
+export function unitBuildState(world: World, playerId: number, defId: string): UnitBuildState {
+  const def = getUnit(defId);
+  if (!def) return { ok: false, reason: "unknown", message: "Unavailable" };
+
+  const factory = factoryForRole(world, playerId, def.role);
+
+  // Progress of the unit if it is the active (head) item of ITS factory queue.
+  let progress: number | undefined;
+  if (factory !== 0) {
+    const prod = world.ecs.get(factory, "production");
+    const head = prod?.queue[0];
+    if (head && head.defId === defId) {
+      progress = def.buildTimeMs > 0 ? Math.min(1, Math.max(0, head.spentMs / def.buildTimeMs)) : 1;
+    }
+  }
+
+  if (factory === 0) {
+    return { ok: false, reason: "noYard", message: "Needs a production building", progress };
+  }
+
+  const missingIds = def.prereq.filter((p) => !playerOwnsBuilding(world, playerId, p));
+  if (missingIds.length > 0) {
+    const names = missingIds.map((p) => getBuilding(p)?.name ?? p);
+    return { ok: false, reason: "prereq", message: `Requires ${names.join(", ")}`, progress };
+  }
+
+  const player = world.players[playerId];
+  if (!player || player.credits < def.cost) {
+    return { ok: false, reason: "funds", message: "Insufficient funds", progress };
+  }
+
+  return { ok: true, progress };
+}
+
 function tileKey(tx: number, ty: number): number {
   return ty * 100000 + tx;
 }

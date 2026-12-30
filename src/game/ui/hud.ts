@@ -3,7 +3,7 @@ import type { World } from "../../game/sim/world";
 import { getBuilding, getUnit, buildingsForFaction, unitsForFaction } from "../../game/data";
 import type { BuildingDef, ProducibleKind, UnitDef } from "../../game/data/schema";
 import { isBrownout } from "../../game/sim/economy";
-import { buildability, buildStatus } from "../../game/sim/production";
+import { buildability, buildStatus, unitBuildState } from "../../game/sim/production";
 
 /**
  * DOM overlay HUD (golden rule 1: separate from the canvas, reads world only and
@@ -397,8 +397,17 @@ export class Hud {
         });
       }
     } else {
+      // Unit tabs (Inf/Veh/Air): mirror the building affordance. Grey out units
+      // the player cannot produce (no factory / missing prereq / too poor) and
+      // show a live progress fill for the unit currently at the head of its
+      // factory's queue, just like the building tab.
       for (const d of defs) {
-        this.updatePaletteButton(d.id, d.cost, { enabled: true });
+        const verdict = unitBuildState(world, playerId, d.id);
+        this.updatePaletteButton(d.id, d.cost, {
+          enabled: verdict.ok,
+          disabledReason: verdict.message,
+          progress: verdict.progress,
+        });
       }
     }
   }

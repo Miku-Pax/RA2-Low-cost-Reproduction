@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { Hud } from "./hud";
 import { makeWorld } from "../sim/testutil";
-import { getBuilding } from "../data";
-import { queueBuilding, stepProduction, buildStatus } from "../sim/production";
+import { getBuilding, getUnit } from "../data";
+import { queueBuilding, stepProduction, buildStatus, queueProduction, unitBuildState } from "../sim/production";
 import type { GameWorld } from "../sim/world";
-import { TILE_SIZE } from "../../engine/types";
+import { TILE_SIZE, type EntityId } from "../../engine/types";
 
 /**
  * The HUD is DOM-only, and the repo configures no browser test environment, so
@@ -83,6 +83,23 @@ function worldWithYard(credits = 5000): GameWorld {
   world.ecs.add(id, "production", { queue: [], progressMs: 0 });
   world.players[0].power = { produced: 1000, consumed: 0 };
   return world;
+}
+
+/** Add a live building owned by player 0 and give producers a queue. */
+function addBuilding(world: GameWorld, defId: string, tx: number, ty: number): EntityId {
+  const def = getBuilding(defId)!;
+  const id = world.ecs.create();
+  world.ecs.add(id, "transform", {
+    pos: { x: (tx + def.footprint.w / 2) * TILE_SIZE, y: (ty + def.footprint.h / 2) * TILE_SIZE },
+    facing: 0,
+  });
+  world.ecs.add(id, "buildingKind", { defId });
+  world.ecs.add(id, "owner", { playerId: 0 });
+  world.ecs.add(id, "footprint", { w: def.footprint.w, h: def.footprint.h });
+  if (defId === "yard" || (def.produces && def.produces.length > 0)) {
+    world.ecs.add(id, "production", { queue: [], progressMs: 0 });
+  }
+  return id;
 }
 
 /** The mounted palette button nodes (the HUD defaults to the buildings tab). */
@@ -168,6 +185,104 @@ describe("Hud build palette (incremental update)", () => {
     expect(after).toBeDefined();
     expect(buildStatus(world, 0).defId).toBe("power-plant");
     const statusText = after.children
+      .flatMap((c) => c.children)
+      .map((c) => c.textContent)
+      .find((t) => /%$/.test(t));
+    expect(statusText).toMatch(/%$/);
+  });
+});
+
+/** Click a top-level build tab by its label ("Inf"/"Veh"/"Air"/"Build"). */
+function selectTab(hud: Hud, label: string): void {
+  const root = hud.root as unknown as FakeElement;
+  const tabs = root.children.find((c) => c.className === "rt-hud-tabs");
+  const btn = (tabs?.children ?? []).find((b) => b.textContent === label);
+  btn?.click();
+}
+
+describe("unitBuildState (unit production for the palette)", () => {
+  it("reports no factory when the player owns none", () => {
+    const world = worldWithYard();
+    const s = unitBuildState(world, 0, "allies-rifleman");
+    expect(s.ok).toBe(false);
+    expect(s.reason).toBe("noYard");
+    expect(s.progress).toBeUndefined();
+  });
+
+  it("is buildable once a capable factory and prereqs exist", () => {
+    const world = worldWithYard();
+    addBuilding(world, "power-plant", 2, 2);
+    addBuilding(world, "barracks", 5, 5);
+    const s = unitBuildState(world, 0, "allies-rifleman");
+    expect(s.ok).toBe(true);
+    expect(s.progress).toBeUndefined();
+  });
+
+  it("blocks on funds when a factory exists but the player is broke", () => {
+    const world = worldWithYard(0);
+    addBuilding(world, "power-plant", 2, 2);
+    addBuilding(world, "barracks", 5, 5);
+    const s = unitBuildState(world, 0, "allies-rifleman");
+    expect(s.ok).toBe(false);
+    expect(s.reason).toBe("funds");
+  });
+
+  it("tracks head-item progress of the producing unit (0..1)", () => {
+    const world = worldWithYard();
+    addBuilding(world, "power-plant", 2, 2);
+    const barracks = addBuilding(world, "barracks", 5, 5);
+    expect(queueProduction(world, barracks, "allies-rifleman")).toBe(1);
+
+    const def = getBuilding("barracks");
+    expect(def?.produces).toContain("infantry");
+
+    // Advance partway through the 3s build and check progress is in (0,1).
+    for (let i = 0; i < 30; i++) stepProduction(world); // ~0.5s
+    const mid = unitBuildState(world, 0, "allies-rifleman");
+    expect(mid.progress).toBeGreaterThan(0);
+    expect(mid.progress).toBeLessThan(1);
+  });
+});
+
+describe("Hud unit palette (progress + greying)", () => {
+  beforeEach(() => {
+    nextId = 1;
+  });
+
+  it("greys out an infantry unit when there is no barracks", () => {
+    const hud = new Hud(doc() as unknown as Document);
+    const world = worldWithYard();
+    hud.update(world, 0, []);
+    selectTab(hud, "Inf");
+    hud.update(world, 0, []);
+
+    let built = "";
+    hud.setCallbacks({ onBuild: (defId) => (built = defId) });
+    // With no barracks every infantry button must be disabled with a reason.
+    const riflemanBtn = paletteButtons(hud).find(
+      (b) => b.disabled && /production building/i.test(b.title),
+    );
+    expect(riflemanBtn).toBeDefined();
+    riflemanBtn!.click();
+    expect(built).toBe("");
+    // Sanity: the def we expect to be present on the infantry tab.
+    expect(getUnit("allies-rifleman")!.role).toBe("infantry");
+  });
+
+  it("shows a live build % on the infantry unit being produced", () => {
+    const hud = new Hud(doc() as unknown as Document);
+    const world = worldWithYard();
+    addBuilding(world, "power-plant", 2, 2);
+    const barracks = addBuilding(world, "barracks", 5, 5);
+    queueProduction(world, barracks, "allies-rifleman");
+
+    selectTab(hud, "Inf");
+    for (let i = 0; i < 30; i++) stepProduction(world); // ~0.5s of a 3s build
+    hud.update(world, 0, []);
+
+    const buttons = paletteButtons(hud);
+    const statusText = buttons
+      .flatMap((b) => b.children)
       .flatMap((c) => c.children)
       .map((c) => c.textContent)
       .find((t) => /%$/.test(t));
